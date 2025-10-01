@@ -68,6 +68,17 @@ jobs:
           echo "OIDC header:" && cut -d'.' -f1 <<<"$ID_TOKEN" | base64 -d 2>/dev/null | jq . || true
           echo "OIDC payload:" && cut -d'.' -f2 <<<"$ID_TOKEN" | base64 -d 2>/dev/null | jq . || true
 
+      - name: Validate required variables
+        run: |
+          MISSING=()
+          [[ -z "$PROJECT_ID" ]] && MISSING+=(PROJECT_ID)
+          [[ -z "$REGION" ]] && MISSING+=(REGION)
+          if (( ${#MISSING[@]} )); then
+            echo "Error: Missing required repository variables: ${MISSING[*]}" >&2
+            echo "Set these in Settings → Secrets and variables → Actions → Variables." >&2
+            exit 1
+          fi
+
       - name: Authenticate to Google Cloud (WIF)
         if: github.event_name != 'pull_request' && env.WORKLOAD_IDP != '' && env.WORKLOAD_SA != ''
         uses: google-github-actions/auth@v3
