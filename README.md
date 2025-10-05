@@ -1,178 +1,125 @@
-# AIMSBot — AIMS coaching simulator on Cloud Run and Vertex AI
+# JaigBot — Hello World: Cloud Run ↔ Vertex AI (Gemini Flash)
 
-This repository contains a FastAPI + Chainlit application for simulated
-vaccine-hesitancy conversations and AIMS communication coaching. The backend
-uses Gemini on Vertex AI for patient/parent replies and AIMS classification,
-with session-level metrics. The LLM classifier is the only classification path
-that runs in a deployed environment; the deterministic engine in
-`app/aims_engine.py` sits behind `AIMS_HEURISTIC_FALLBACK_ENABLED`, which
-defaults to off.
+This repository contains a tiny FastAPI app that serves a minimal web UI and proxies a single message to Vertex AI (Gemini Flash), then displays the single reply.  No auth, no storage, no streaming.
 
 **TL;DR — Where things are:**
 
-- UI: Chainlit (see `chainlit_app.py`) or the unified login/UI/API app in
-  `run_app.py`.
-- API endpoints (FastAPI backend):
-  - **POST /chat** → calls Vertex AI and returns `{ reply, model, latencyMs }`. When `AIMS_COACHING_ENABLED=true` and the request includes `coach=true`, the response may also include optional `coaching` and `session` fields (see AIMS coaching docs).
-  - **GET  /history?sessionId=...** → returns stored session history for debugging, reporting, and server-side context recovery.
-  - **GET  /summary?sessionId=...** → returns an aggregated AIMS summary for a session (overallScore, stepCoverage, strengths, growthAreas, narrative). Present even if coaching is disabled; contents may be minimal.
-  - **POST /session**, **/session/deregister**, **/report** → session initialization, duplicate-tab cleanup, and issue reporting/archive flow.
+- UI in the browser: **GET /** – served from `app/static/index.html`.
+- API endpoints:
+  - **POST /chat** → calls Vertex AI and returns `{ reply, model, latencyMs }`.
   - **GET  /healthz** → simple health check.
-  - **GET  /config**, **/modelcheck**, **/diagnostics**, **/models** for configuration/diagnostics.
-- Backend code: `app/main.py`, `app/services/chat_orchestrator.py`, and `app/vertex.py`.
-- AIMS coaching architecture: `docs/aims/README.md`.
+- Backend code: `app/main.py` and `app/vertex.py`.
 - Run/setup docs: `docs/developer-setup.md` (step‑by‑step).
-- AIMS implementation map: `docs/aims/README.md`.
-- SSO Setup Guide: `docs/sso-setup.md` (step-by-step for Google, Facebook, Apple).
-- Note: `app/static/index.html` is deprecated and no longer served; the backend does not mount a static UI.
+- Architecture/plan: `docs/plan.md`.
 
 ## Running locally
 
-### First-time setup
-
-For a new checkout, run the bootstrap script:
-
-```bash
-./scripts/setup_dev.sh
-```
-
-It creates `.venv`, installs `requirements.txt` and `requirements-dev.txt`, creates `.env` from `.env.example` if needed, creates `.chainlit/`, and enables local session persistence with `MEMORY_PERSIST_PATH=.chainlit/session_memory.json`.
-
-Manual setup, is also fine:
-
-1. Install dependencies (Python 3.13):
+1. Install dependencies (Python 3.11):
    ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt -r requirements-dev.txt
+   pip install -r requirements.txt
    ```
-2. Set up environment variables. `PROJECT_ID` and `REGION` are auto-detected
-   if `gcloud` or standard GCP variables are configured. `VERTEX_LOCATION` can
-   be set separately when the model is served from a different Vertex location.
+2. Set up environment variables:
    ```bash
-   # Only required if not configured via gcloud or GOOGLE_CLOUD_PROJECT
    export PROJECT_ID=your-gcp-project-id
-   export REGION=us-west4
-   export VERTEX_LOCATION=global
-   export MODEL_ID=gemini-3.6-flash
-   export AIMS_CLASSIFIER_MODEL_ID=gemini-3.6-flash
-   export AIMS_CLASSIFIER_THINKING_LEVEL=minimal
+   export REGION=us-central1
+   export MODEL_ID=gemini-2.5-flash
    ```
-
-### PyCharm
-Create a run configuration for `run_app.py` (FastAPI backend + SSO landing page + Chainlit UI
-in one process — the recommended local development mode) with
-`MEMORY_PERSIST_PATH=.chainlit/session_memory.json` in its environment so IDE reruns preserve
-both backend conversation state and Chainlit thread state.
-
-### SSO Authentication
-AIMSBot supports SSO via Chainlit's built-in OAuth or a custom FastAPI-based landing page.
-
-**Enforcement:**
-The application enforces a login screen if it detects any authentication configuration. This ensures the app is always in "private" mode when intended.
-
-**Crucial Note on Configuration:**
-For SSO to be detected, you **MUST** provide the `OAUTH_*_CLIENT_ID` environment variables.
-- If using the **AIMSBot (Unified)** PyCharm configuration, fill them in the "Environment Variables" section of the Run Configuration.
-- Alternatively, copy `.env.example` to `.env` and fill in the values.
-
-**Setup:**
-1. Generate a secret: `chainlit create-secret`
-2. Set `CHAINLIT_AUTH_SECRET` in your environment (or `.env` file).
-3. Configure one or more OAuth providers:
-
-#### Google, Facebook, Apple
-```bash
-export OAUTH_GOOGLE_CLIENT_ID=your-client-id
-export OAUTH_GOOGLE_CLIENT_SECRET=your-client-secret
-
-export OAUTH_FACEBOOK_CLIENT_ID=your-client-id
-export OAUTH_FACEBOOK_CLIENT_SECRET=your-client-secret
-
-export OAUTH_APPLE_CLIENT_ID=your-client-id
-export OAUTH_APPLE_CLIENT_SECRET=your-client-secret
-```
-
-#### Other Providers
-Support is also included for OKTA, Auth0, Cognito, GitLab, Descope, and Keycloak. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`.
-GitHub, Microsoft (Azure AD), Okta, Auth0, and Keycloak are also supported as first-class providers. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`; any other provider exposing the standard variables is picked up generically.
-
-### Running the App with a Custom Login Page
-For a custom SSO login page *before* the Chainlit UI, use the FastAPI entry point:
-
-1. Install additional dependencies: `pip install uvicorn`
-2. Run the integrated app:
-   ```bash
-   python run_app.py
-   ```
-3. Visit `http://localhost:8080`. You will see a custom landing page that shows available SSO providers and redirects you to the authenticated chat interface at `/chat`.
-
-### Standard Local Run
-1. Start the FastAPI backend:
+3. Start the FastAPI app:
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
    ```
-2. Run the Chainlit UI:
+4. Open http://localhost:8080/ to access the default UI, or see below for the Chainlit UI.
+
+## Chainlit UI (New)
+
+This branch adds a lightweight Chainlit chat interface that replaces the static `index.html`.  Chainlit provides a ChatGPT‑like UI and forwards messages to the existing **/chat** endpoint.
+
+To run the Chainlit UI locally:
+
+1. Ensure the FastAPI backend is running as described above.
+2. Install additional dependencies:
+   ```bash
+   pip install chainlit httpx
+   ```
+3. Run Chainlit, pointing it at the backend:
    ```bash
    BACKEND_URL=http://localhost:8080/chat chainlit run chainlit_app.py
    ```
+4. Open the URL shown in the terminal (usually http://localhost:8000/) to use the chat interface.
 
-**Note on Local Testing:**
-- If you configure an OAuth provider, the app will **only** show the SSO sign-in options. Password login will be disabled to ensure only SSO is used.
-- If no OAuth providers are configured but `CHAINLIT_AUTH_SECRET` is set, the app falls back to a simple password login for development convenience. The username is `AUTH_USERNAME` (default `admin`) and the password is `AUTH_PASSWORD`, which has no default — leave it unset and all logins are rejected.
-
-## Chainlit UI
-
-A lightweight Chainlit chat interface forwards messages to the POST /chat endpoint.
-
-- Local run:
+Notes and tips:
+- If responses seem truncated, first check /diagnostics and logs. If finishReason=MAX_TOKENS with very small visible text but high thoughts tokens, the provider may be spending the budget on hidden reasoning tokens. Our REST path disables thinking by default and requests plain text output.
+- Increase the output token cap by setting `MAX_TOKENS` (default 2048):
   ```bash
-  pip install chainlit httpx
-  BACKEND_URL=http://localhost:8080/chat chainlit run chainlit_app.py
+  export MAX_TOKENS=3072
   ```
-- Details (session persistence, timeouts, model/transport options, auto‑continue): see docs/chainlit-ui.md
+- If long generations time out in Chainlit, increase the client timeout:
+  ```bash
+  export CHAINLIT_HTTP_TIMEOUT=180  # seconds
+  ```
+- You can switch models with `MODEL_ID` (e.g., `gemini-2.5-flash`, `gemini-2.5-flash-001`, or other available IDs).
+- Auto-continue is ON by default to mitigate truncated outputs when the model stops due to MAX_TOKENS. You can disable or tune it via env vars:
+  ```bash
+  export AUTO_CONTINUE_ON_MAX_TOKENS=false  # default true
+  export MAX_CONTINUATIONS=2               # number of extra "continue" turns
+  # Tail-aware continuations (helps prevent restarts and repetition)
+  export CONTINUE_TAIL_CHARS=500           # last N chars of previous answer to anchor continuation
+  export CONTINUE_INSTRUCTION_ENABLED=true # send explicit anti-repetition instruction
+  export MIN_CONTINUE_GROWTH=10            # min chars the reply must grow per continuation, else stop
+  ```
+- Transport defaults: We now default to the non‑deprecated REST path (recommended). You can still switch back to the SDK path:
+  ```bash
+  export USE_VERTEX_REST=false   # default true
+  ```
+  The REST path calls the official `generateContent` endpoint and requests `responseMimeType=text/plain`. We do not send a `thinking` control field to maintain compatibility across models/versions.
 
-## CLI conversation (no UI)
-If you just want to verify the service and have a quick conversation without a browser, use the helper script:
+When deployed, you can run Chainlit as a separate Cloud Run service by setting `BACKEND_URL` to the public URL of the FastAPI service. See `chainlit_app.py` for implementation details.
 
-```bash
-# In one terminal, start the backend (or use the PyCharm Compound run config):
-./scripts/dev_run.sh
-# In another terminal, run a chat loop against POST /chat:
-python scripts/converse_cli.py --session-id localtest --coach
-```
 
-Environment overrides:
-- BACKEND_URL (default http://localhost:8080/chat)
-- SESSION_ID or FIXED_SESSION_ID (to persist memory)
+## Conversation memory (session) and persona with Chainlit
 
-This script prints the model, latency, reply text, and includes coaching/session sections if the server returns them.
+The backend now supports lightweight, server-side memory keyed by a `sessionId`, plus optional persona and scene context. The Chainlit client has been updated to:
 
-## Cloud Run health checks
-During deploys Cloud Run may show two different but valid URLs. Probe paths
-depend on deployment shape: API-only uses `/healthz`, while the unified app
-mounts backend health at `/api/healthz` and serves Chainlit/login at `/`.
-Use the helper script with backoff instead of a one-shot curl.
+- Generate a stable `sessionId` per chat and send it in every POST /chat call.
+- Optionally send a persona and scene pulled from environment variables.
 
-- See docs/health-checks.md
+To use it:
 
-## Conversation memory and persona
-The backend supports session-keyed memory with optional persona/scene, using in-process storage or Redis/Google Memorystore. Chainlit uses the same memory backend as a data layer for thread persistence, and uses the Chainlit thread id as the backend `sessionId` for new conversations
+1. Start the FastAPI backend as usual. Memory settings are configurable via env:
+   - `MEMORY_ENABLED` (default `true`)
+   - `MEMORY_MAX_TURNS` (default `8` user/assistant turns kept)
+   - `MEMORY_TTL_SECONDS` (default `3600`)
+2. Run Chainlit with optional persona/scene env vars:
+   ```bash
+   export BACKEND_URL=http://localhost:8080/chat
+   export CHARACTER_SYSTEM="Gideon the pansexual giraffe druid — whimsical, kind, lyrical"
+   export SCENE_OBJECTIVES="Lead the user through an enchanting savanna quest to craft a song."
+   chainlit run chainlit_app.py
+   ```
 
-- See docs/memory-and-persona.md
-- See docs/environments.md for local/staging/prod resource namespacing.
+Every message Chainlit sends will include `{ sessionId, character, scene }` so the backend can:
+- Persist the last N turns per session in memory and include them in the prompt.
+- Persist/update persona/scene for that session and build a system instruction.
 
-## More docs
-- Developer setup (step‑by‑step): docs/developer-setup.md
-- AIMS implementation map: docs/aims/README.md
-- API reference: docs/api.md (and Swagger UI at GET /docs when running)
-- Terraform IaC: terraform/README.md
-- Chainlit UI details: docs/chainlit-ui.md
-- Health checks and URLs: docs/health-checks.md
-- Environment separation: docs/environments.md
-- Release and rollback: docs/release-and-rollback.md
-- Memory and persona: docs/memory-and-persona.md
-- MCP empowerment/readiness: docs/mcp-empowerment.md
-- Standing orders (minimize manual work via efficient tool use): docs/standing-orders.md
-- AIMS protocol summary (Source of Truth): docs/aims/AIMS_Approach_Summary.md
-- AIMS protocol mapping (reference): docs/aims/aims_mapping.json (source paper: fpubh-11-1120326.pdf)
+You can also supply `sessionId`, `character`, and `scene` directly when calling the `/chat` API yourself.
+
+
+## Hard-code your character (persona)
+
+If you prefer to hard‑code a character sketch (and optional scene objectives), edit:
+
+- app/persona.py → DEFAULT_CHARACTER and DEFAULT_SCENE
+
+How it’s used:
+- Chainlit: On chat start, the client will send CHARACTER_SYSTEM and SCENE_OBJECTIVES from environment if set; otherwise it will fall back to DEFAULT_CHARACTER/DEFAULT_SCENE from app/persona.py.
+- Backend: When building the system instruction for a request, the server uses, in order of precedence, session memory → request fields → environment (via client) → app/persona.py defaults.
+
+Override order (highest to lowest):
+1. Per‑request fields: POST /chat with { character, scene }
+2. Session memory: previously set for that sessionId
+3. Environment vars (via Chainlit): CHARACTER_SYSTEM, SCENE_OBJECTIVES
+4. Hard‑coded defaults: app/persona.py DEFAULT_CHARACTER / DEFAULT_SCENE
+
+To disable the hard‑coded defaults, set the strings to "" in app/persona.py.
+
+You can inspect the effective defaults and memory via GET /config and GET /diagnostics.

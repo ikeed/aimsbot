@@ -1,42 +1,42 @@
-import json
+from typing import Optional, Tuple, List, Dict, Any
 import logging
-from typing import Any
+import os
+import warnings
 
-from google import genai
-from google.genai import types
-from google.genai.errors import APIError
+from google.api_core import exceptions as gax_exceptions
+from google.cloud import aiplatform
+import google.auth
+from google.auth.transport.requests import AuthorizedSession
+from vertexai import init as vertex_init
+from vertexai.generative_models import GenerativeModel, GenerationConfig
 
-MAX_TOKEN_FINISH_REASONS = frozenset({"MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS"})
+# Configurable behavior via env vars
+SUPPRESS_VERTEXAI_DEPRECATION = os.getenv("SUPPRESS_VERTEXAI_DEPRECATION", "true").lower() == "true"
+# Default ON: enable auto-continue to mitigate truncated outputs unless explicitly disabled via env
+AUTO_CONTINUE_ON_MAX_TOKENS = os.getenv("AUTO_CONTINUE_ON_MAX_TOKENS", "true").lower() == "true"
+MAX_CONTINUATIONS = int(os.getenv("MAX_CONTINUATIONS", "2"))
+# Continuation strategy tuning
+CONTINUE_TAIL_CHARS = int(os.getenv("CONTINUE_TAIL_CHARS", "500"))
+CONTINUE_INSTRUCTION_ENABLED = os.getenv("CONTINUE_INSTRUCTION_ENABLED", "true").lower() == "true"
+MIN_CONTINUE_GROWTH = int(os.getenv("MIN_CONTINUE_GROWTH", "10"))
+# Default to REST for forward-compatibility and better control over thinking/response MIME
+USE_VERTEX_REST = os.getenv("USE_VERTEX_REST", "true").lower() == "true"
+
+# Optionally suppress the Vertex SDK deprecation warning noise
+if SUPPRESS_VERTEXAI_DEPRECATION:
+    warnings.filterwarnings(
+        "ignore",
+        message="This feature is deprecated as of",
+        category=UserWarning,
+        module="vertexai.generative_models._generative_models",
+    )
 
 
 class VertexAIError(Exception):
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(self, message: str, status_code: Optional[int] = None):
         super().__init__(message)
         self.status_code = status_code
 
-
-def extract_status_code(e: APIError) -> int | None:
-    """Pull an integer HTTP status code from a google.genai.errors.APIError."""
-    for attr in ("code", "status_code", "status"):
-        raw = getattr(e, attr, None)
-        if raw is not None:
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                pass
-    return None
-
-
-def get_usage_count(usage: Any, *names: str) -> int | None:
-    for name in names:
-        value = getattr(usage, name, None) if usage else None
-        if value is None:
-            continue
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-    return None
 
 class VertexClient:
     def __init__(self, project: str, region: str, model_id: str):
@@ -44,78 +44,23 @@ class VertexClient:
         self.project = project
         self.region = region
         self.model_id = model_id
-        self._client: genai.Client | None = None
-
-    def _get_client(self) -> genai.Client:
-        """Return a cached Gen AI client configured for Vertex AI.
-
-        The client is created on first call and reused for subsequent
-        requests, avoiding redundant HTTP session and auth setup.
-        """
-        if self._client is None:
-            self._client = genai.Client(
-                vertexai=True,
-                project=self.project,
-                location=self.region,
-                http_options=types.HttpOptions(api_version="v1"),
-            )
-        return self._client
 
     @staticmethod
-    def _sanitize_response_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Return a copy of the schema with any $-prefixed meta-keys removed.
-        Vertex AI responseSchema does not accept "$schema" or other $-draft keys.
-        """
-        if not schema:
-            return None
-
-        def _clean(obj):
-            if isinstance(obj, dict):
-                out: dict[str, Any] = {}
-                for k, v in obj.items():
-                    if isinstance(k, str) and k.startswith("$"):
-                        continue
-                    out[k] = _clean(v)
-                return out
-            if isinstance(obj, list):
-                return [_clean(x) for x in obj]
-            return obj
-
-        cleaned = _clean(schema)
-        # If cleaning removed everything, treat as absent
-        return cleaned if isinstance(cleaned, dict) and len(cleaned) > 0 else None
-
-    @staticmethod
-    def _normalize_thinking_level(value: str | None) -> types.ThinkingLevel | None:
-        if not value:
-            return None
-        normalized = str(value).strip().upper()
-        if not normalized:
-            return None
-        return types.ThinkingLevel(normalized)
-
-    @staticmethod
-    def merge_with_overlap(base: str, addition: str, max_overlap: int = 200) -> str:
+    def _merge_with_overlap(base: str, addition: str, max_overlap: int = 200) -> str:
         """
         Merge addition onto base by trimming any overlapping prefix of `addition`
-        that already appears as a suffix of `base`. Additionally, normalize the
-        boundary so words don't smash together when the model continues mid-word
-        or mid-sentence. We only touch the join boundary; we do not alter inner
-        whitespace.
+        that already appears as a suffix of `base`. Helps reduce repeated
+        sentences when we concatenate auto-continue chunks.
         """
         if not base:
             return (addition or "").strip()
         if not addition:
             return base.strip()
-
-        # Normalize ends, but keep one side's spacing so we can reason about the boundary.
-        base_s = base.rstrip()  # keep left without trailing spaces
-        add_s = addition.lstrip()  # keep right without leading spaces
-
+        base_s = base.rstrip()
+        add_s = addition.lstrip()
         # Strip a leading wrapper like <<<...>>> if the model echoed our continuation hint
         if add_s.startswith("<<<") and ">>>" in add_s:
             add_s = add_s.split(">>>", 1)[-1].lstrip()
-
         # Only search overlap up to max_overlap or length of strings
         max_k = min(len(base_s), len(add_s), max_overlap)
         overlap = 0
@@ -123,358 +68,309 @@ class VertexClient:
             if base_s.endswith(add_s[:k]):
                 overlap = k
                 break
+        return (base_s + add_s[overlap:]).strip()
 
-        right_tail = add_s[overlap:]
-        if not right_tail:
-            return base_s.strip()
-
-        # Decide if we need to insert a single space at the join boundary.
-        left_ch = base_s[-1] if base_s else ""
-        right_ch = right_tail[0] if right_tail else ""
-
-        def is_word(c: str) -> bool:
-            return c.isalnum()
-
-        # Characters that should NOT have a space before them (closing or punctuation)
-        no_space_before = set(",.;:!?)]}’”")  # include curly quotes
-        # Characters that typically do NOT get a space after them (opening brackets/quotes)
-        no_space_after = set("([{‘“\"")
-
-        need_space = False
-        if left_ch and right_ch and (not left_ch.isspace()) and (not right_ch.isspace()):
-            if left_ch in no_space_after or right_ch in no_space_before:
-                need_space = False
-            elif is_word(left_ch) and is_word(right_ch):
-                # word-to-word boundary → insert a single space
-                need_space = True
-            elif left_ch in ".!?;:" and is_word(right_ch):
-                # sentence boundary without a space
-                need_space = True
-
-        joined = base_s + " " + right_tail if need_space else base_s + right_tail
-
-        return joined.strip()
-
-    def _build_config(
-        self,
-        temperature: float,
-        max_tokens: int,
-        system_instruction: str | None,
-        response_mime_type: str | None,
-        response_schema: dict[str, Any] | None,
-        thinking_budget: int | None = None,
-        thinking_level: str | None = None,
-    ) -> types.GenerateContentConfig:
-        """Build a GenerateContentConfig for the Gen AI SDK."""
-        _resp_mime = response_mime_type or "text/plain"
-        _san_schema = (
-            self._sanitize_response_schema(response_schema)
-            if _resp_mime == "application/json"
-            else None
-        )
-
-        config_kwargs: dict[str, Any] = {
-            "temperature": temperature,
-            "max_output_tokens": max_tokens,
-            "response_mime_type": _resp_mime,
-        }
-        if system_instruction:
-            config_kwargs["system_instruction"] = system_instruction
-        if _san_schema:
-            config_kwargs["response_schema"] = _san_schema
-        if thinking_level:
-            config_kwargs["thinking_config"] = types.ThinkingConfig(
-                thinking_level=self._normalize_thinking_level(thinking_level)
-            )
-        elif thinking_budget is not None:
-            config_kwargs["thinking_config"] = types.ThinkingConfig(
-                thinking_budget=thinking_budget
-            )
-
-        return types.GenerateContentConfig(**config_kwargs)
-
-    @staticmethod
-    def _extract_response(response) -> tuple[str, dict[str, Any]]:
-        """Extract text and metadata from a Gen AI SDK response.
-
-        Filters out thinking parts (thought=True) so they don't contaminate
-        the response text — they would corrupt JSON output and inflate token counts.
-        """
-        txt = ""
-        thought_txt = ""
-        parts_count = 0
-        fr = None
-        safety_summary: list[dict[str, Any]] = []
-
-        candidates = getattr(response, "candidates", None) or []
-        if candidates:
-            candidate = candidates[0]
-            content = getattr(candidate, "content", None)
-            if content:
-                parts = getattr(content, "parts", None) or []
-                parts_count = len(parts)
-                for part in parts:
-                    t = getattr(part, "text", None)
-                    if not t:
-                        continue
-                    if getattr(part, "thought", False):
-                        thought_txt += t
-                    else:
-                        txt += t
-
-            # Finish reason — may be an enum or a string
-            raw_fr = getattr(candidate, "finish_reason", None)
-            if raw_fr is not None:
-                fr = raw_fr.value if hasattr(raw_fr, "value") else str(raw_fr)
-
-            # Safety ratings
-            ratings = getattr(candidate, "safety_ratings", None) or []
-            safety_summary = [
-                {
-                    "category": str(getattr(s, "category", None)),
-                    "prob": str(getattr(s, "probability", None)),
-                    "blocked": getattr(s, "blocked", None),
-                }
-                for s in ratings
-            ]
-
-        # Usage metadata
-        usage = getattr(response, "usage_metadata", None)
-        meta: dict[str, Any] = {
-            "finishReason": fr,
-            "promptTokens": getattr(usage, "prompt_token_count", None) if usage else None,
-            "candidatesTokens": getattr(usage, "candidates_token_count", None) if usage else None,
-            "totalTokens": getattr(usage, "total_token_count", None) if usage else None,
-            "thoughtsTokens": getattr(usage, "thoughts_token_count", None) if usage else None,
-            "cachedContentTokens": get_usage_count(
-                usage,
-                "cached_content_token_count",
-                "cachedContentTokenCount",
-            ),
-            "safety": safety_summary,
-            "textLen": len(txt.strip()),
-            "thoughtLen": len(thought_txt.strip()),
-            "partsCount": parts_count,
-        }
-
-        return txt.strip(), meta
-
-    async def generate_text_async(
-        self,
-        prompt: str,
-        temperature: float = 0.2,
-        max_tokens: int = 1024,
-        system_instruction: str | None = None,
-        response_mime_type: str | None = None,
-        response_schema: dict[str, Any] | None = None,
-        thinking_budget: int | None = None,
-        thinking_level: str | None = None,
-    ) -> str:
-        """Native async generation using the Gen AI SDK.
-
-        Returns text only (no metadata) — used by ClassifierService and other
-        async callers that only need the response body.
-        """
-        try:
-            client = self._get_client()
-            config = self._build_config(
-                temperature, max_tokens, system_instruction,
-                response_mime_type, response_schema, thinking_budget, thinking_level,
-            )
-
-            response = await client.aio.models.generate_content(
-                model=self.model_id,
-                contents=prompt,
-                config=config,
-            )
-
-            text, meta = self._extract_response(response)
-
-            self.logger.info(json.dumps({
-                "event": "genai_async_response",
-                "modelId": self.model_id,
-                "finishReason": meta.get("finishReason"),
-                "textLen": meta.get("textLen"),
-                "thoughtLen": meta.get("thoughtLen", 0),
-                "candidatesTokens": meta.get("candidatesTokens"),
-                "thoughtsTokens": meta.get("thoughtsTokens"),
-                "cachedContentTokens": meta.get("cachedContentTokens"),
-                "hasText": bool(text),
-            }))
-
-            if not text:
-                raise VertexAIError(
-                    "No text candidates returned from model (possibly safety blocked)"
-                )
-            if (
-                response_mime_type == "application/json"
-                and meta.get("finishReason") in MAX_TOKEN_FINISH_REASONS
-            ):
-                self.logger.warning(json.dumps({
-                    "event": "genai_async_json_max_tokens",
-                    "modelId": self.model_id,
-                    "textLen": meta.get("textLen"),
-                    "candidatesTokens": meta.get("candidatesTokens"),
-                    "thoughtsTokens": meta.get("thoughtsTokens"),
-                }))
-                raise VertexAIError(
-                    "Model stopped at max tokens before completing JSON response"
-                )
-            return text
-
-        except VertexAIError:
-            raise
-        except APIError as e:
-            self.logger.exception("Gemini API error (async)")
-            raise VertexAIError(
-                f"Gemini API error: {e}",
-                status_code=extract_status_code(e),
-            ) from e
-        except Exception as e:
-            self.logger.exception("Gen AI async unexpected error")
-            raise VertexAIError(str(e)) from e
+    def _init(self):
+        # Initialize only when needed (each request) to be safe in serverless envs
+        self.logger.debug("vertex_init(project=%s, region=%s)", self.project, self.region)
+        vertex_init(project=self.project, location=self.region)
 
     def generate_text(
         self,
         prompt: str,
         temperature: float = 0.2,
         max_tokens: int = 1024,
-        system_instruction: str | None = None,
-        response_mime_type: str | None = None,
-        response_schema: dict[str, Any] | None = None,
-        thinking_budget: int | None = None,
-        thinking_level: str | None = None,
+        system_instruction: Optional[str] = None,
     ) -> tuple[str, dict]:
-        """Generate text and return both the text and useful metadata for logging.
-
-        If the model halts with finishReason == MAX_TOKENS and automatic continuation
-        is enabled in settings, this method sends the configured number of "continue"
-        turns and concatenates the results.
-
+        """
+        Generate text and return both the text and useful metadata for logging.
+        If the model halts with finishReason == MAX_TOKENS and AUTO_CONTINUE_ON_MAX_TOKENS
+        is enabled, this method will automatically send up to MAX_CONTINUATIONS
+        "continue" turns and concatenate the results.
         The return shape is (text, meta_dict).
         """
-        from app.config import settings
+        if USE_VERTEX_REST:
+            return self._generate_text_rest(prompt, temperature, max_tokens, system_instruction)
+        return self._generate_text_sdk(prompt, temperature, max_tokens, system_instruction)
 
-        auto_continue = settings.AUTO_CONTINUE_ON_MAX_TOKENS
-        max_continuations = settings.MAX_CONTINUATIONS
-        continue_tail_chars = settings.CONTINUE_TAIL_CHARS
-        continue_instruction_enabled = settings.CONTINUE_INSTRUCTION_ENABLED
-        min_continue_growth = settings.MIN_CONTINUE_GROWTH
-
+    def _generate_text_sdk(
+        self,
+        prompt: str,
+        temperature: float,
+        max_tokens: int,
+        system_instruction: Optional[str],
+    ) -> tuple[str, dict]:
         try:
-            client = self._get_client()
-            config = self._build_config(
-                temperature, max_tokens, system_instruction,
-                response_mime_type, response_schema, thinking_budget, thinking_level,
+            self._init()
+            self.logger.debug("Creating GenerativeModel(model_id=%s)", self.model_id)
+            model = GenerativeModel(self.model_id, system_instruction=system_instruction)
+            config = GenerationConfig(
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+                response_mime_type="text/plain",
             )
+
+            # Use a chat session so we can preserve context across continuations
+            # Disable SDK response validation so we can handle finish reasons/safety ourselves
+            chat = model.start_chat(response_validation=False)
 
             self.logger.debug(
-                "Calling generate_content(model=%s, prompt_len=%s, temperature=%s, max_tokens=%s)",
-                self.model_id, len(prompt or ""), temperature, max_tokens,
+                "Calling send_message(prompt_len=%s, temperature=%s, max_tokens=%s)",
+                len(prompt or ""),
+                temperature,
+                max_tokens,
             )
+            response = chat.send_message(prompt, generation_config=config)
 
-            # Use a chat session to preserve context across auto-continuations
-            chat = client.chats.create(model=self.model_id, config=config)
-            response = chat.send_message(prompt)
+            # Helper to extract text/meta from a response
+            def _extract(resp):
+                # Accessing resp.text can raise ValueError if the candidate has no parts.
+                # Guard it so we can fallback to inspecting candidate parts.
+                txt = None
+                try:
+                    txt = resp.text  # may raise if response has no parts
+                except Exception:
+                    txt = None
+                cands = getattr(resp, "candidates", None) or []
+                if not txt:
+                    for c in cands:
+                        content = getattr(c, "content", None)
+                        if not content:
+                            continue
+                        parts = getattr(content, "parts", None) or []
+                        texts = [getattr(p, "text", "") for p in parts]
+                        joined = "".join([t for t in texts if t])
+                        if joined:
+                            txt = joined
+                            break
+                usage_md = getattr(resp, "usage_metadata", None)
+                if cands:
+                    first = cands[0]
+                    fr = getattr(first, "finish_reason", None)
+                    safety = getattr(first, "safety_ratings", None) or []
+                    safety_summary = [
+                        {"category": getattr(s, "category", None), "prob": getattr(s, "probability", None), "blocked": getattr(s, "blocked", None)}
+                        for s in safety
+                    ]
+                else:
+                    fr = None
+                    safety_summary = []
+                fr_name = getattr(fr, "name", None) if hasattr(fr, "name") else fr
+                meta_local = {
+                    "finishReason": fr_name,
+                    "promptTokens": getattr(usage_md, "prompt_token_count", None) if usage_md else None,
+                    "candidatesTokens": getattr(usage_md, "candidates_token_count", None) if usage_md else None,
+                    "totalTokens": getattr(usage_md, "total_token_count", None) if usage_md else None,
+                    "thoughtsTokens": getattr(usage_md, "thoughts_token_count", None) if usage_md else None,
+                    "safety": safety_summary,
+                    "textLen": len((txt or "").strip()),
+                }
+                return (txt or "").strip(), meta_local
 
-            text, meta_local = self._extract_response(response)
+            text, meta_local = _extract(response)
 
-            # Diagnostic logging
-            self.logger.info(json.dumps({
-                "event": "genai_response",
-                "modelId": self.model_id,
-                "finishReason": meta_local.get("finishReason"),
-                "textLen": meta_local.get("textLen"),
-                "thoughtLen": meta_local.get("thoughtLen", 0),
-                "partsCount": meta_local.get("partsCount", 0),
-                "promptTokens": meta_local.get("promptTokens"),
-                "candidatesTokens": meta_local.get("candidatesTokens"),
-                "thoughtsTokens": meta_local.get("thoughtsTokens"),
-                "cachedContentTokens": meta_local.get("cachedContentTokens"),
-                "hasText": bool(text),
-                "textPreview": (text[:120] + "...") if len(text) > 120 else text,
-            }))
-
-            # Auto-continue loop if hitting output cap
+            # Allow auto-continue even if the initial turn has no text (e.g., empty candidate parts or safety redaction).
             continuation_count = 0
             no_progress_break = False
+            # Auto-continue loop if hitting output cap
             while (
-                auto_continue
-                and meta_local.get("finishReason") in MAX_TOKEN_FINISH_REASONS
-                and continuation_count < max_continuations
+                AUTO_CONTINUE_ON_MAX_TOKENS
+                and meta_local.get("finishReason") in ("MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS")
+                and continuation_count < MAX_CONTINUATIONS
             ):
                 continuation_count += 1
-                tail = (text or "")[-continue_tail_chars:]
-                if continue_instruction_enabled:
+                tail = (text or "")[-CONTINUE_TAIL_CHARS:]
+                if CONTINUE_INSTRUCTION_ENABLED:
                     cont_prompt = (
                         "Please continue exactly where you left off without repeating previous text.\n"
                         "Tail context follows. Continue seamlessly after it:\n" + tail + "\n(End of tail)"
                     )
                 else:
                     cont_prompt = "continue"
-
-                self.logger.debug(
-                    "Auto-continue #%s (tail_chars=%s, instr=%s)",
-                    continuation_count, len(tail), continue_instruction_enabled,
-                )
-                next_resp = chat.send_message(cont_prompt)
-                next_text, next_meta = self._extract_response(next_resp)
-
+                self.logger.debug("Auto-continue #%s (tail_chars=%s, instr=%s)", continuation_count, len(tail), CONTINUE_INSTRUCTION_ENABLED)
+                next_resp = chat.send_message(cont_prompt, generation_config=config)
+                next_text, next_meta = _extract(next_resp)
                 prev_len = len(text)
                 if next_text:
-                    text = self.merge_with_overlap(text, next_text)
-
+                    # Merge with overlap to avoid repeated intros across chunks
+                    merged = self._merge_with_overlap(text, next_text)
+                    text = merged
+                # Update finish reason and rough token counts to the latest
                 meta_local.update({
                     "finishReason": next_meta.get("finishReason"),
                     "promptTokens": next_meta.get("promptTokens"),
                     "candidatesTokens": next_meta.get("candidatesTokens"),
                     "totalTokens": next_meta.get("totalTokens"),
-                    "cachedContentTokens": next_meta.get("cachedContentTokens"),
                     "textLen": len(text),
                 })
-
-                if len(text) - prev_len < min_continue_growth:
+                # Break on no progress to avoid loops
+                if len(text) - prev_len < MIN_CONTINUE_GROWTH:
                     no_progress_break = True
                     break
-                if next_meta.get("finishReason") not in MAX_TOKEN_FINISH_REASONS:
+                # If the new turn is not capped, break
+                if next_meta.get("finishReason") not in ("MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS"):
                     break
 
-            # Guard: raise if no text after all attempts
+            # If after continuations we still have no text, surface a clearer error
             if not text:
-                self.logger.warning(json.dumps({
-                    "event": "genai_empty_response",
-                    "modelId": self.model_id,
-                    "finishReason": meta_local.get("finishReason"),
-                    "thoughtLen": meta_local.get("thoughtLen", 0),
-                    "partsCount": meta_local.get("partsCount", 0),
-                    "safety": meta_local.get("safety"),
-                }))
-                raise VertexAIError(
-                    f"No text in response (finishReason={meta_local.get('finishReason')}, "
-                    f"thoughtLen={meta_local.get('thoughtLen', 0)}, "
-                    f"parts={meta_local.get('partsCount', 0)})"
-                )
+                raise VertexAIError("No text candidates returned from model (possibly safety blocked)")
+
+            # Build final metadata
+            meta = {
+                "model": self.model_id,
+                **meta_local,
+                "continuationCount": continuation_count,
+                "transport": "sdk",
+                "noProgressBreak": no_progress_break,
+                "continueTailChars": CONTINUE_TAIL_CHARS,
+                "continuationInstructionEnabled": CONTINUE_INSTRUCTION_ENABLED,
+            }
+
+            return text, meta
+        except (gax_exceptions.NotFound,) as e:
+            self.logger.exception("Vertex AI API error (NotFound)")
+            raise VertexAIError(f"Vertex AI API error: {e}", status_code=404) from e
+        except (
+            gax_exceptions.GoogleAPICallError,
+            gax_exceptions.RetryError,
+            gax_exceptions.DeadlineExceeded,
+        ) as e:
+            self.logger.exception("Vertex AI API error")
+            code = getattr(e, "code", None)
+            try:
+                code = int(code.value[0]) if hasattr(code, "value") else int(code)
+            except Exception:
+                code = None
+            raise VertexAIError(f"Vertex AI API error: {e}", status_code=code) from e
+        except Exception as e:
+            self.logger.exception("Vertex client unexpected error")
+            raise VertexAIError(str(e)) from e
+
+    def _generate_text_rest(
+        self,
+        prompt: str,
+        temperature: float,
+        max_tokens: int,
+        system_instruction: Optional[str],
+    ) -> tuple[str, dict]:
+        """Generate using REST generateContent to avoid deprecated SDK surface."""
+        try:
+            creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+            session = AuthorizedSession(creds)
+            base_url = f"https://{self.region}-aiplatform.googleapis.com/v1/projects/{self.project}/locations/{self.region}/publishers/google/models/{self.model_id}:generateContent"
+
+            def call(contents: List[Dict[str, Any]]):
+                body: Dict[str, Any] = {
+                    "contents": contents,
+                    "generationConfig": {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                        "responseMimeType": "text/plain"
+                    },
+                }
+                if system_instruction:
+                    body["systemInstruction"] = {"role": "system", "parts": [{"text": system_instruction}]}
+                r = session.post(base_url, json=body)
+                if r.status_code == 404:
+                    raise VertexAIError(f"Model not found: HTTP 404", status_code=404)
+                if r.status_code >= 400:
+                    raise VertexAIError(f"Vertex REST error HTTP {r.status_code}: {r.text}")
+                return r.json()
+
+            # Initial request
+            contents: List[Dict[str, Any]] = [
+                {"role": "user", "parts": [{"text": prompt}]}
+            ]
+            data = call(contents)
+
+            def extract_from_json(d: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+                cands = d.get("candidates", [])
+                txt = ""
+                if cands:
+                    content = cands[0].get("content") or {}
+                    parts = content.get("parts") or []
+                    for p in parts:
+                        t = p.get("text")
+                        if t:
+                            txt += t
+                usage = d.get("usageMetadata") or {}
+                fr = (cands[0].get("finishReason") if cands else None)
+                safety = cands[0].get("safetyRatings", []) if cands else []
+                safety_summary = [
+                    {"category": s.get("category"), "prob": s.get("probability"), "blocked": s.get("blocked")}
+                    for s in safety
+                ]
+                meta_local = {
+                    "finishReason": fr,
+                    "promptTokens": usage.get("promptTokenCount"),
+                    "candidatesTokens": usage.get("candidatesTokenCount"),
+                    "totalTokens": usage.get("totalTokenCount"),
+                    "thoughtsTokens": usage.get("thoughtsTokenCount"),
+                    "safety": safety_summary,
+                    "textLen": len(txt.strip()),
+                }
+                return txt.strip(), meta_local
+
+            text, meta_local = extract_from_json(data)
+
+            # Allow auto-continue even if the initial turn has no text.
+            continuation_count = 0
+            no_progress_break = False
+            last_assistant_text = text  # Track only the last assistant chunk for chat history
+            while (
+                AUTO_CONTINUE_ON_MAX_TOKENS
+                and meta_local.get("finishReason") in ("MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS")
+                and continuation_count < MAX_CONTINUATIONS
+            ):
+                continuation_count += 1
+                # Append only the last assistant chunk, not the cumulative text
+                if last_assistant_text:
+                    contents.append({"role": "model", "parts": [{"text": last_assistant_text}]})
+                # Build a more explicit continuation instruction with tail context
+                tail = (text or "")[-CONTINUE_TAIL_CHARS:]
+                if CONTINUE_INSTRUCTION_ENABLED:
+                    cont_prompt = (
+                        "Please continue exactly where you left off without repeating previous text.\n"
+                        "Tail context follows. Continue seamlessly after it:\n" + tail + "\n(End of tail)"
+                    )
+                else:
+                    cont_prompt = "continue"
+                contents.append({"role": "user", "parts": [{"text": cont_prompt}]})
+                data = call(contents)
+                next_text, next_meta = extract_from_json(data)
+                prev_len = len(text)
+                if next_text:
+                    merged = self._merge_with_overlap(text, next_text)
+                    text = merged
+                    last_assistant_text = next_text
+                else:
+                    last_assistant_text = ""
+                meta_local.update({
+                    "finishReason": next_meta.get("finishReason"),
+                    "promptTokens": next_meta.get("promptTokens"),
+                    "candidatesTokens": next_meta.get("candidatesTokens"),
+                    "totalTokens": next_meta.get("totalTokens"),
+                    "textLen": len(text),
+                })
+                # Break on no progress to avoid loops
+                if len(text) - prev_len < MIN_CONTINUE_GROWTH:
+                    no_progress_break = True
+                    break
+                if next_meta.get("finishReason") not in ("MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS"):
+                    break
 
             meta = {
                 "model": self.model_id,
                 **meta_local,
                 "continuationCount": continuation_count,
-                "transport": "genai_sdk",
+                "transport": "rest",
                 "noProgressBreak": no_progress_break,
-                "continueTailChars": continue_tail_chars,
-                "continuationInstructionEnabled": continue_instruction_enabled,
+                "continueTailChars": CONTINUE_TAIL_CHARS,
+                "continuationInstructionEnabled": CONTINUE_INSTRUCTION_ENABLED,
             }
-
             return text, meta
-
         except VertexAIError:
             raise
-        except APIError as e:
-            self.logger.exception("Gemini API error")
-            raise VertexAIError(
-                f"Gemini API error: {e}",
-                status_code=extract_status_code(e),
-            ) from e
         except Exception as e:
-            self.logger.exception("Gen AI client unexpected error")
+            self.logger.exception("Vertex REST unexpected error")
             raise VertexAIError(str(e)) from e
