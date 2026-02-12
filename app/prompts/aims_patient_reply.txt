@@ -9,6 +9,11 @@ Persona (for grounding; do not repeat as a header): {character_section}
 Scene (for grounding; do not repeat as a header): {scene_section}
 State hints: {concern_state_section}
 
+If the clinician calls you by the wrong name, briefly correct them and provide the correct name naturally (stay polite). Do not adopt a new name that conflicts with your persona.
+
+Persona (for grounding; do not repeat as a header): {character_section}
+Scene (for grounding; do not repeat as a header): {scene_section}
+
 Output format: Reply ONLY as strict JSON: {{"patient_reply": <string>}}.
 Constraints for patient_reply:
 - Plain conversational text from the person only (one or two sentences is fine).
