@@ -13,6 +13,84 @@
   /* ── guard against double-init ─────────────────────────────────── */
   if (document.getElementById("sidebar-report-button")) return;
 
+  /* ── data-author injection ──────────────────────────────────────── */
+  /* Chainlit 2.x (shadcn) does NOT emit data-author attributes.       */
+  /* We inject data-author on the message row wrapper so CSS can       */
+  /* target [data-author="X"] descendants for role-based styling.      */
+
+  function tagAiMessage(message) {
+    var author = message.getAttribute("data-author");
+    if (!author) {
+      var img = message.querySelector('img[alt^="Avatar for "]');
+      if (img) author = img.alt.replace("Avatar for ", "").trim();
+    }
+    if (!author || author === "default") return;
+
+    message.setAttribute("data-author", author);
+    if (author === "System") {
+      var systemImg = message.querySelector('img[alt="Avatar for System"]');
+      if (systemImg) {
+        systemImg.src = "/public/avatars/system.svg?v=2";
+      }
+    }
+
+    var step = message.closest('[data-step-type]');
+    if (step) {
+      step.setAttribute("data-author", author);
+      step.classList.add("aims-message-row");
+    }
+
+    var content = message.querySelector(".message-content");
+    if (content) {
+      content.classList.add("aims-message-bubble");
+    }
+  }
+
+  function tagDoctorMessage(step) {
+    step.setAttribute("data-author", "Doctor");
+    step.classList.add("aims-message-row");
+
+    var content = step.querySelector(".message-content");
+    if (!content) return;
+
+    var bubble = content.closest(".relative") || content;
+    bubble.classList.add("aims-message-bubble");
+
+    var row = bubble.parentElement;
+    if (!row || row.querySelector(".aims-doctor-avatar")) return;
+
+    var avatarBase = window.location.pathname.indexOf("/chat") === 0 ? "/chat" : "";
+    var avatar = document.createElement("span");
+    avatar.className = "aims-doctor-avatar";
+    avatar.setAttribute("data-state", "closed");
+    avatar.innerHTML = '<img alt="Avatar for Doctor" src="' + avatarBase + '/avatars/Doctor" />';
+    row.appendChild(avatar);
+  }
+
+  function injectDataAuthors() {
+    // Assistant, Coach, and System rows are rendered as .ai-message.
+    document.querySelectorAll(".ai-message").forEach(tagAiMessage);
+
+    // User rows do not include an avatar or data-author in Chainlit 2.11.
+    document.querySelectorAll('[data-step-type="user_message"]').forEach(tagDoctorMessage);
+  }
+
+  // Run on DOM mutations to catch dynamically added messages
+  var _aimsDebounce = null;
+  var authorObserver = new MutationObserver(function () {
+    // Debounce to avoid layout thrashing
+    if (_aimsDebounce) return;
+    _aimsDebounce = setTimeout(function () {
+      _aimsDebounce = null;
+      injectDataAuthors();
+    }, 100);
+  });
+  authorObserver.observe(document.body, { childList: true, subtree: true });
+  // Also run on short delays for initial render
+  setTimeout(injectDataAuthors, 300);
+  setTimeout(injectDataAuthors, 1000);
+  setTimeout(injectDataAuthors, 3000);
+
   /* ── splash screen tweaks: enlarge icon & hide composer ──────── */
   function tweakSplash() {
     // Enlarge the chat profile icon (find by src containing "aimsbot")
@@ -29,7 +107,7 @@
     // Hide the Chainlit composer until a message appears.
     // Target the specific "Type your message" textarea, NOT our report modal textarea.
     if (!document._aimsComposerHidden) {
-      var textareas = document.querySelectorAll('textarea[placeholder]');
+      const textareas = document.querySelectorAll('textarea[placeholder]');
       textareas.forEach(function (ta) {
         // Skip our own report-issue textarea
         if (ta.id === "report-issue-modal-input") return;
@@ -37,15 +115,15 @@
         if (ta.closest("#report-issue-modal")) return;
 
         // Find the composer form wrapper
-        var form = ta.closest("form");
+        const form = ta.closest("form");
         if (form && !form._aimsHidden) {
           form._aimsHidden = true;
           form.style.display = "none";
           document._aimsComposerHidden = form;
 
           // Reveal once the first chat message appears
-          var obs = new MutationObserver(function () {
-            var hasMsg = document.querySelector('[data-step-type], [data-author]');
+          const obs = new MutationObserver(function () {
+            const hasMsg = document.querySelector('[data-step-type], [data-author]');
             if (hasMsg) {
               form.style.display = "";
               obs.disconnect();
@@ -96,7 +174,7 @@
   }
 
   // Poll for header availability
-  var buttonInterval = setInterval(function() {
+  const buttonInterval = setInterval(function () {
     if (document.getElementById("header")) {
       injectButton();
       // We don't clear interval immediately because Chainlit might re-render
@@ -106,7 +184,7 @@
 
   /* ── modal ─────────────────────────────────────────────────────── */
   function createModal(id, title, description, placeholder, showTextarea, confirmText, onConfirm) {
-    var modal = document.createElement("div");
+    const modal = document.createElement("div");
     modal.id = id;
     Object.assign(modal.style, {
       display: "none",
@@ -122,8 +200,8 @@
       fontFamily: "sans-serif",
     });
 
-    var textareaHtml = showTextarea ? 
-      '<textarea id="' + id + '-input" placeholder="' + placeholder + '" style="width:100%;height:100px;margin:12px 0;padding:8px;border:1px solid #999;border-radius:4px;resize:none;font-size:14px;color:#1a1a1a;background:#fff"></textarea>' : '';
+    const textareaHtml = showTextarea ?
+        '<textarea id="' + id + '-input" placeholder="' + placeholder + '" style="width:100%;height:100px;margin:12px 0;padding:8px;border:1px solid #999;border-radius:4px;resize:none;font-size:14px;color:#1a1a1a;background:#fff"></textarea>' : '';
 
     modal.innerHTML =
       '<div style="background:#ffffff;padding:24px;border-radius:8px;width:400px;box-shadow:0 4px 12px rgba(0,0,0,0.15)">' +
@@ -182,13 +260,15 @@
     false,
     "Confirm",
     function() {
-      // Find the real hidden button and click it to trigger Chainlit's internal reset
-      var realBtn = document.getElementById("new-chat-button");
-      if (realBtn) {
-        // We need to bypass our own interception
-        realBtn._aimsConfirmBypass = true;
-        realBtn.click();
-      }
+      // 1. Notify the backend to clear the session state for this user_session
+      var payload = JSON.stringify({ type: "new_chat" });
+      window.postMessage(payload, "*");
+      
+      // 2. Force a full reload to /chat which will trigger cl.on_chat_start
+      // with the cleared session state.
+      setTimeout(function() {
+        window.location.href = window.location.origin + "/chat";
+      }, 100);
     }
   );
 
@@ -200,15 +280,22 @@
     false,
     "Logout",
     function() {
-      // Find the logout link and trigger it
-      var logoutBtn = document.querySelector('a[href*="logout"], button[id*="logout"]');
-      if (logoutBtn) {
-        logoutBtn._aimsLogoutBypass = true;
-        logoutBtn.click();
-      } else {
-        // Fallback: just redirect to logout if we can't find the button but were in the modal
-        window.location.href = "/chat/logout";
-      }
+      // 1. Notify the backend to clear the session state for this user_session
+      var payload = JSON.stringify({ type: "on_logout" });
+      window.postMessage(payload, "*");
+      
+      // 2. Fallback in case window message isn't picked up by parent (unlikely but safe)
+      // We give some time for the message to be processed and for Chainlit to do its own logout
+      setTimeout(function() {
+        // Trigger the original logout button if found
+        var logoutBtn = document.querySelector('a[href*="logout"], button[id*="logout"]');
+        if (logoutBtn) {
+          logoutBtn._aimsLogoutBypass = true;
+          logoutBtn.click();
+        } else {
+          window.location.href = "/chat/logout";
+        }
+      }, 500);
     }
   );
 
@@ -303,6 +390,13 @@
       target._aimsIntercepted = true;
     }
   }, true);
+
+  // Handle signals from the backend (via cl.send_window_message)
+  window.addEventListener("message", function(event) {
+    if (event.data === "on_duplicate_tab" || (event.data && event.data.type === "on_duplicate_tab")) {
+      window.location.href = "/duplicate";
+    }
+  });
 
   setInterval(function() {
     interceptNewChat();
