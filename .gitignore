@@ -11,7 +11,10 @@ terraform/terraform.tfstate.*
 terraform/crash.log
 
 # IDE configs
-/.idea/
+/.idea/*
+!/.idea/runConfigurations/
+/.idea/runConfigurations/*
+!/.idea/runConfigurations/AIMSBot__Unified_.xml
 /.vscode/
 
 # AI-assistant local files (kept out of the repo)
