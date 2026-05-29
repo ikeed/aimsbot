@@ -9,14 +9,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.persona import DEFAULT_CHARACTER, DEFAULT_SCENE
-from app.constants import (
-    ENDPOINT_HEALTHZ,
-    ENDPOINT_HISTORY,
-    ENDPOINT_CONFIG,
-    ENDPOINT_MODELCHECK,
-    ENDPOINT_DIAGNOSTICS,
-    ENDPOINT_MODELS,
-)
 
 
 def create_system_router(
@@ -29,11 +21,11 @@ def create_system_router(
 ) -> APIRouter:
     router = APIRouter()
 
-    @router.get(ENDPOINT_HEALTHZ)
+    @router.get("/healthz")
     async def healthz():
         return {"status": "ok"}
 
-    @router.get(ENDPOINT_HISTORY)
+    @router.get("/history")
     async def history(
         sessionId: Optional[str] = None,
         full: Optional[bool] = False,
@@ -59,15 +51,13 @@ def create_system_router(
                     content = it.get("content")
                     if isinstance(role, str) and isinstance(content, str):
                         out.append({"role": role, "content": content})
-                except Exception as e:
-                    logger.debug("Failed to parse history item: %s. Error: %s", it, e)
+                except Exception:
                     continue
             return {"history": out}
-        except Exception as e:
-            logger.error("Error retrieving history for session %s: %s", sessionId, e)
+        except Exception:
             return {"history": []}
 
-    @router.get(ENDPOINT_CONFIG)
+    @router.get("/config")
     async def config(
         memory_store=Depends(get_memory_store),
         model_check: dict = Depends(get_model_check),
@@ -117,11 +107,11 @@ def create_system_router(
             },
         }
 
-    @router.get(ENDPOINT_MODELCHECK)
+    @router.get("/modelcheck")
     async def modelcheck(model_check: dict = Depends(get_model_check)):
         return {"modelId": settings.MODEL_ID, "region": settings.VERTEX_LOCATION, **model_check}
 
-    @router.get(ENDPOINT_DIAGNOSTICS)
+    @router.get("/diagnostics")
     async def diagnostics(memory_store=Depends(get_memory_store)):
         """Expose effective generation settings to help root-cause truncation issues."""
         return {
@@ -152,7 +142,7 @@ def create_system_router(
             },
         }
 
-    @router.get(ENDPOINT_MODELS)
+    @router.get("/models")
     async def list_models(request: Request):
         """List available google/publisher models in this project+region using ADC."""
         import google.auth
