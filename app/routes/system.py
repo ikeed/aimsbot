@@ -1,30 +1,14 @@
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import time
-from collections.abc import Callable
-from typing import Any
+from typing import Any, Callable, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.constants import (
-    ENDPOINT_CONFIG,
-    ENDPOINT_DIAGNOSTICS,
-    ENDPOINT_HEALTHZ,
-    ENDPOINT_HISTORY,
-    ENDPOINT_MODELCHECK,
-    ENDPOINT_MODELS,
-    KEY_GAME_OVER,
-)
 from app.persona import DEFAULT_CHARACTER, DEFAULT_SCENE
-from app.security.internal_api import (
-    INTERNAL_USER_HEADER,
-    require_internal_api,
-    user_identity_token,
-)
 
 
 def create_system_router(
@@ -36,17 +20,15 @@ def create_system_router(
     get_request_id: Callable[[Request], str | None],
 ) -> APIRouter:
     router = APIRouter()
-    protected_router = APIRouter(dependencies=[Depends(require_internal_api)])
 
-    @router.get(ENDPOINT_HEALTHZ)
+    @router.get("/healthz")
     async def healthz():
         return {"status": "ok"}
 
-    @protected_router.get(ENDPOINT_HISTORY)
+    @router.get("/history")
     async def history(
-        request: Request,
-        sessionId: str | None = None,
-        full: bool | None = False,
+        sessionId: Optional[str] = None,
+        full: Optional[bool] = False,
         memory_store=Depends(get_memory_store),
     ):
         """Return conversation history for a session.
@@ -57,46 +39,25 @@ def create_system_router(
         """
         try:
             if not (sessionId and settings.MEMORY_ENABLED):
-                return {"history": [], "gameOver": False}
+                return {"history": []}
             mem = memory_store.get(sessionId) or {}
-            owner = mem.get("user_info") if isinstance(mem, dict) else None
-            owner_id = owner.get("identifier") if isinstance(owner, dict) else None
-            caller_identity = request.headers.get(INTERNAL_USER_HEADER, "")
-            if owner_id and (
-                not isinstance(owner_id, str)
-                or not hmac.compare_digest(
-                    caller_identity, user_identity_token(owner_id)
-                )
-            ):
-                raise HTTPException(status_code=404, detail="Session not found")
-            if not owner_id and caller_identity:
-                raise HTTPException(status_code=404, detail="Session not found")
-            game_over = bool(mem.get(KEY_GAME_OVER))
             if full:
-                return {"history": mem.get("full_history") or [], "gameOver": game_over}
+                return {"history": mem.get("full_history") or []}
             hist = mem.get("history") or []
-            out: list[dict[str, Any]] = []
+            out = []
             for it in hist:
                 try:
                     role = it.get("role")
                     content = it.get("content")
                     if isinstance(role, str) and isinstance(content, str):
-                        item: dict[str, Any] = {"role": role, "content": content}
-                        coaching = it.get("coaching_data") or it.get("coaching")
-                        if isinstance(coaching, dict):
-                            item["coaching"] = coaching
-                        out.append(item)
-                except Exception as e:
-                    logger.debug("Failed to parse history item: %s. Error: %s", it, e)
+                        out.append({"role": role, "content": content})
+                except Exception:
                     continue
-            return {"history": out, "gameOver": game_over}
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error("Error retrieving history for session %s: %s", sessionId, e)
-            return {"history": [], "gameOver": False}
+            return {"history": out}
+        except Exception:
+            return {"history": []}
 
-    @protected_router.get(ENDPOINT_CONFIG)
+    @router.get("/config")
     async def config(
         memory_store=Depends(get_memory_store),
         model_check: dict = Depends(get_model_check),
@@ -106,9 +67,6 @@ def create_system_router(
             "region": settings.REGION,
             "vertexLocation": settings.VERTEX_LOCATION,
             "modelId": settings.MODEL_ID,
-            "aimsClassifierModelId": settings.AIMS_CLASSIFIER_MODEL_ID,
-            "aimsClassifierThinkingLevel": settings.AIMS_CLASSIFIER_THINKING_LEVEL,
-            "aimsClassifierThinkingBudget": settings.AIMS_CLASSIFIER_THINKING_BUDGET,
             "temperature": settings.TEMPERATURE,
             "maxTokens": settings.MAX_TOKENS,
             "logLevel": settings.LOG_LEVEL,
@@ -149,11 +107,11 @@ def create_system_router(
             },
         }
 
-    @protected_router.get(ENDPOINT_MODELCHECK)
+    @router.get("/modelcheck")
     async def modelcheck(model_check: dict = Depends(get_model_check)):
         return {"modelId": settings.MODEL_ID, "region": settings.VERTEX_LOCATION, **model_check}
 
-    @protected_router.get(ENDPOINT_DIAGNOSTICS)
+    @router.get("/diagnostics")
     async def diagnostics(memory_store=Depends(get_memory_store)):
         """Expose effective generation settings to help root-cause truncation issues."""
         return {
@@ -184,15 +142,9 @@ def create_system_router(
             },
         }
 
-    @protected_router.get(ENDPOINT_MODELS)
-    def list_models(request: Request):
-        """List available google/publisher models in this project+region using ADC.
-
-        Deliberately sync: google.auth.default() and AuthorizedSession.get() are both
-        blocking, and declaring the endpoint `async` ran them on the event loop, stalling
-        every concurrent request for the duration. FastAPI dispatches sync endpoints to a
-        worker thread.
-        """
+    @router.get("/models")
+    async def list_models(request: Request):
+        """List available google/publisher models in this project+region using ADC."""
         import google.auth
         from google.auth.transport.requests import AuthorizedSession
 
@@ -250,5 +202,4 @@ def create_system_router(
                 "error": {"message": "Internal server error", "code": 500, "requestId": req_id}
             })
 
-    router.include_router(protected_router)
     return router

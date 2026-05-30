@@ -1,29 +1,23 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from typing import Any
+from typing import Any, Callable, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.constants import ENDPOINT_DEREGISTER, ENDPOINT_SESSION
-from app.security.internal_api import require_internal_api
-from app.services.session_initializer import (
-    deregister_session_connection,
-    initialize_session,
-)
+from app.services.session_initializer import deregister_session_connection, initialize_session
 
 
 class SessionInitRequest(BaseModel):
     sessionId: str
-    connectionId: str | None = None
-    personaId: str | None = None
-    character: str | None = None
-    scene: str | None = None
-    userInfo: dict | None = None
-    initialCard: str | None = None
-    force: bool | None = False
+    connectionId: Optional[str] = None
+    personaId: Optional[str] = None
+    character: Optional[str] = None
+    scene: Optional[str] = None
+    userInfo: Optional[dict] = None
+    initialCard: Optional[str] = None
+    force: Optional[bool] = False
 
 
 class SessionDeregisterRequest(BaseModel):
@@ -37,24 +31,19 @@ def create_session_router(
     logger: logging.Logger,
     get_memory_store: Callable[..., Any],
 ) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(require_internal_api)])
+    router = APIRouter()
 
-    @router.post(ENDPOINT_SESSION)
-    async def init_session(
-        body: SessionInitRequest,
-        background_tasks: BackgroundTasks,
-        memory_store=Depends(get_memory_store),
-    ):
+    @router.post("/session")
+    async def init_session(body: SessionInitRequest, memory_store=Depends(get_memory_store)):
         """Register a session in the memory store before chat messages arrive."""
         return initialize_session(
             body,
             memory_store=memory_store,
             memory_enabled=settings.MEMORY_ENABLED,
             logger=logger,
-            background_tasks=background_tasks,
         )
 
-    @router.post(ENDPOINT_DEREGISTER)
+    @router.post("/session/deregister")
     async def deregister_session(body: SessionDeregisterRequest, memory_store=Depends(get_memory_store)):
         """Remove a connectionId from the active connections list."""
         return deregister_session_connection(
