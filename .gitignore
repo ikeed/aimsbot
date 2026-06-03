@@ -15,6 +15,7 @@ terraform/crash.log
 !/.idea/runConfigurations/
 /.idea/runConfigurations/*
 !/.idea/runConfigurations/AIMSBot__Unified_.xml
+!/.idea/runConfigurations/PyTests__No_Integration_.xml
 /.vscode/
 
 # AI-assistant local files (kept out of the repo)
