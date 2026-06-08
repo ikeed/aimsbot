@@ -75,6 +75,17 @@ def get_logging_config(settings: Any) -> dict[str, Any]:
     }
 
 
+def get_logging_config(settings: Any) -> dict[str, Any]:
+    """Build root logging config: local file capture, cloud stdout/stderr."""
+    config: dict[str, Any] = {
+        "level": getattr(logging, settings.LOG_LEVEL, logging.INFO),
+        "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    }
+    if settings.APP_ENV == "local":
+        config["filename"] = "./console.log"
+    return config
+
+
 def create_memory_store(settings: Any, logger: logging.Logger | None = None) -> Any:
     """Create the configured memory store with the existing local fallback behavior."""
     try:

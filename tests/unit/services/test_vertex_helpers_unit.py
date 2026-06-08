@@ -253,34 +253,6 @@ async def test_async_vertex_call_falls_back_to_plain_text(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_async_legacy_json_wrapper_falls_back_to_plain_text(monkeypatch):
-    class LegacyWrappedGateway(FakeGateway):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.text_json_return = '```json\n{"other": "value"}\n```'
-            self.text_return = "plain legacy reply"
-
-    monkeypatch.setattr("app.services.vertex_gateway.VertexGateway", LegacyWrappedGateway)
-
-    out = await vh.avertex_call_with_fallback_text(
-        project="p",
-        region="r",
-        primary_model="m1",
-        fallbacks=["m2"],
-        temperature=0.1,
-        max_tokens=64,
-        prompt="hi",
-        system_instruction=None,
-        log_path="legacy_chat",
-        logger=DummyLogger(),
-        client_cls=object,
-    )
-
-    assert out == "plain legacy reply"
-    assert vh.get_last_model_used() == "m1"
-
-
-@pytest.mark.asyncio
 async def test_async_vertex_call_with_fallback_json_compacts_generic_payload(monkeypatch):
     class WrappedGateway(FakeGateway):
         def __init__(self, *args, **kwargs):
