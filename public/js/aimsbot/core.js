@@ -227,6 +227,71 @@
     });
   };
 
+  app.decorateNativeDialogs = function () {
+    document.querySelectorAll('[role="alertdialog"]').forEach(function (dialog) {
+      if (dialog.dataset.aimsStyled === "true") return;
+      dialog.dataset.aimsStyled = "true";
+
+      dialog.classList.add("aims-native-dialog");
+      dialog.style.width = "min(92vw, 420px)";
+      dialog.style.border = "1px solid rgba(126, 155, 193, 0.22)";
+      dialog.style.borderRadius = "8px";
+      dialog.style.background = "rgba(255, 255, 255, 0.96)";
+      dialog.style.color = "#132238";
+      dialog.style.boxShadow = "0 28px 80px rgba(15, 23, 42, 0.22)";
+      dialog.style.backdropFilter = "blur(22px)";
+
+      const actionRow = dialog.lastElementChild;
+      if (actionRow) {
+        actionRow.classList.add("aims-native-dialog-actions");
+        actionRow.style.marginTop = "0.15rem";
+      }
+
+      const heading = dialog.querySelector("h2, h3");
+      if (heading) heading.style.color = "#132238";
+
+      const description = dialog.querySelector("p");
+      if (description) {
+        description.style.padding = "3px 0 5px";
+        description.style.lineHeight = "1.55";
+        description.style.color = "#43556f";
+      }
+
+      const buttons = dialog.querySelectorAll("button");
+      if (buttons[0]) {
+        buttons[0].classList.add("aims-native-dialog-cancel");
+        buttons[0].style.borderRadius = "4px";
+        buttons[0].style.border = "1px solid rgba(128, 153, 195, 0.24)";
+        buttons[0].style.background = "rgba(255, 255, 255, 0.86)";
+        buttons[0].style.color = "#26405f";
+        buttons[0].style.boxShadow = "none";
+      }
+      if (buttons[1]) {
+        buttons[1].classList.add("aims-native-dialog-confirm");
+        buttons[1].style.borderRadius = "4px";
+        buttons[1].style.border = "none";
+        buttons[1].style.background = "linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)";
+        buttons[1].style.backgroundColor = "#2563eb";
+        buttons[1].style.color = "#ffffff";
+        buttons[1].style.boxShadow = "none";
+      }
+    });
+  };
+
+  app.observeNativeDialogs = function () {
+    if (app._aimsNativeDialogObserver) return;
+    if (!document.body && !document.documentElement) return;
+
+    app._aimsNativeDialogObserver = new MutationObserver(function () {
+      app.decorateNativeDialogs();
+    });
+
+    app._aimsNativeDialogObserver.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+  };
+
   if (window.location.search.indexOf("aims_new=1") !== -1) {
     window.history.replaceState(null, "", window.location.origin + "/chat");
   }
