@@ -254,9 +254,7 @@ class AimsEndgameService:
                     # follow-up consent could never close in any environment where
                     # heuristic fallback is off (the deploy default).
                     combined_lower = combined_reply_text.lower()
-                    if any(cue in combined_lower for cue in EndGameDetector.PLAN_NEGATIVE_CUES):
-                        is_endgame = False
-                    elif not (
+                    if any(cue in combined_lower for cue in EndGameDetector.PLAN_NEGATIVE_CUES) or not (
                         literature_followup_closure
                         or self._could_be_literature_followup_closure(
                             self._latest_closure_exchange_text(history)
@@ -277,10 +275,34 @@ class AimsEndgameService:
             # contract) so the coaching layer can surface a distinct
             # Important tip for this specific block. Always set (True or
             # False) so a stale block from an earlier turn can't linger.
+            #
+            # patient_unreceptive_bypass: without this, the block above is
+            # permanent whenever a persona simply never volunteers a checklist
+            # topic -- confirmed live, the same turn can praise the clinician
+            # for an exemplary sweep-up Inquire and still repeat "try a
+            # sweep-up question" verbatim, forever, because is_discovered only
+            # flips via the classifier's structured matching, never merely
+            # because the clinician asked and the patient said no. The bypass
+            # requires BOTH that a genuine Inquire sweep already came up empty
+            # (aims_state_service.AimsStateService._update_sweep_attempt_tracking,
+            # sets patient_unreceptive_to_further_inquire) AND that literature
+            # was actually offered at some point (_update_closure_signals sets
+            # literature_offered) -- so the very first accepted-outcome turn is
+            # still fully protected (both start unset), and closure still
+            # requires the clinician to have actually given something to take
+            # home, not merely given up asking. Applies identically to
+            # accepted_vaccine and accepted_literature -- "endgame is endgame,"
+            # no special-casing between the two closing outcomes (see
+            # docs/aims/concern-checklist-plan.md #4.3).
+            patient_unreceptive_bypass = bool(
+                aims_state.get("patient_unreceptive_to_further_inquire")
+                and aims_state.get("literature_offered")
+            )
             undiscovered_block = bool(
                 is_endgame
                 and outcome in ("accepted_vaccine", "accepted_literature")
                 and aims_state.get("is_undiscovered_concerns")
+                and not patient_unreceptive_bypass
             )
             if undiscovered_block:
                 is_endgame = False

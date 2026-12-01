@@ -25,13 +25,17 @@ from app.constants import (
     PATH_CHAT,
     PATH_PUBLIC,
 )
+
 # Import the existing backend app and modular components
 from app.main import app as backend_app
 from app.middleware import AuthRedirectMiddleware, JavaScriptRequiredMiddleware
 from app.routes.ui import router as ui_router
+from app.runtime import delegating_lifespan
 from app.security.oauth import is_valid_env_val
 
-app = FastAPI()
+# Starlette doesn't run lifespan for mounted sub-apps, so the backend's startup
+# (model preflight, app.state seeding) must be delegated explicitly here.
+app = FastAPI(lifespan=delegating_lifespan(backend_app))
 
 # 1. Update BACKEND_URL for this unified process
 port = settings.PORT
@@ -50,7 +54,7 @@ if not os.getenv(ENV_CHAINLIT_URL):
 else:
     url = os.environ[ENV_CHAINLIT_URL]
     # In unified mode, Chainlit is mounted at /chat via mount_chainlit.
-    # We strip the /chat suffix from CHAINLIT_URL because Chainlit internally 
+    # We strip the /chat suffix from CHAINLIT_URL because Chainlit internally
     # appends the mount path to the base URL when generating redirect URIs.
     # Keeping it would result in double-prefixed URLs like /chat/chat/auth/...
     if url.endswith(PATH_CHAT):

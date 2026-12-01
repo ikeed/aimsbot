@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.main import app
 
 
@@ -27,7 +28,7 @@ def local_aims_mapping_mock():
         yield mock_mapping
 
 
-class FakeVertexInvalidJSON:
+class FakeGeminiInvalidJSON:
     def __init__(self, project: str, region: str, model_id: str):
         pass
 
@@ -51,7 +52,7 @@ def enable_coaching(monkeypatch):
     
     # AIMS mapping mock is now handled globally by conftest.py
     
-    # Mock at the VertexGateway level since this uses coaching path
+    # Mock at the GeminiGateway level since this uses coaching path
     class FakeGatewayInvalidJSON:
         def __init__(self, *args, **kwargs):
             pass
@@ -70,13 +71,13 @@ def enable_coaching(monkeypatch):
         def generate_text_json(*args, **kwargs):
             return "not-json"
     
-    monkeypatch.setattr("app.services.vertex_gateway.VertexGateway", FakeGatewayInvalidJSON)
-    monkeypatch.setattr(m, "VertexClient", FakeGatewayInvalidJSON)
+    monkeypatch.setattr("app.services.gemini_gateway.GeminiGateway", FakeGatewayInvalidJSON)
+    monkeypatch.setattr(m, "GeminiClient", FakeGatewayInvalidJSON)
     yield
 
 
 def test_small_talk_fallback_produces_neutral_reply(caplog, monkeypatch):
-    monkeypatch.setenv("AIMS_HEURISTIC_FALLBACK_ENABLED", "true")
+    monkeypatch.setattr(settings, "AIMS_HEURISTIC_FALLBACK_ENABLED", True)
     caplog.set_level(logging.INFO)
     # Small talk / pleasantries that should classify as non-step
     msg = "Hello Sarah and Liam! So good to see you both — wow, he's getting so big!"
