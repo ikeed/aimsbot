@@ -11,6 +11,7 @@ configuration values via the constructor in app.main.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -86,14 +87,17 @@ class InMemoryStore:
             pass
 
     def get(self, key: str) -> dict[str, Any] | None:
-        return self._store.get(key)
+        with self._lock:
+            value = self._store.get(key)
+            return copy.deepcopy(value) if value is not None else None
 
     def __getitem__(self, key: str) -> dict[str, Any]:
-        return self._store[key]
+        with self._lock:
+            return self._store[key]
 
     def __setitem__(self, key: str, value: dict[str, Any]) -> None:
         with self._lock:
-            self._store[key] = value
+            self._store[key] = copy.deepcopy(value)
             self._persist()
 
     # noinspection PyUnusedLocal
@@ -101,13 +105,31 @@ class InMemoryStore:
         self.__setitem__(key, value)
 
     def __contains__(self, key: str) -> bool:  # pragma: no cover - trivial
-        return key in self._store
+        with self._lock:
+            return key in self._store
 
     def items(self) -> list[tuple[str, dict[str, Any]]]:
-        # Snapshot under the lock: callers iterate this while other threads may be
-        # mutating the store (prune_expired walks every session and pops as it goes).
+        # Return detached values so background pruning never races in-place mutations.
         with self._lock:
-            return list(self._store.items())
+            return copy.deepcopy(list(self._store.items()))
+
+    def pop_if_expired(
+        self, key: str, *, expected_updated: float, cutoff: float
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            value = self._store.get(key)
+            if not isinstance(value, dict):
+                return None
+            updated = value.get("updated")
+            if (
+                not isinstance(updated, (int, float))
+                or updated != expected_updated
+                or updated >= cutoff
+            ):
+                return None
+            removed = self._store.pop(key)
+            self._persist()
+            return copy.deepcopy(removed)
 
     def pop(self, key: str, default: Any = None) -> Any:
         with self._lock:
@@ -116,7 +138,8 @@ class InMemoryStore:
             return value
 
     def __len__(self) -> int:  # pragma: no cover - trivial
-        return len(self._store)
+        with self._lock:
+            return len(self._store)
 
 
 class RedisStore:
@@ -231,6 +254,45 @@ class RedisStore:
         val = self.get(key)
         self.r.delete(*self._candidate_keys(key))
         return val if val is not None else default
+
+    def pop_if_expired(
+        self, key: str, *, expected_updated: float, cutoff: float
+    ) -> dict[str, Any] | None:
+        script = """
+        local cutoff = tonumber(ARGV[1])
+        local expected_updated = tonumber(ARGV[2])
+        for _, key in ipairs(KEYS) do
+            local raw = redis.call('GET', key)
+            if raw then
+                local ok, value = pcall(cjson.decode, raw)
+                if not ok or type(value) ~= 'table' then
+                    return false
+                end
+                local updated = tonumber(value['updated'])
+                if updated and updated == expected_updated and updated < cutoff then
+                    redis.call('DEL', key)
+                    return raw
+                end
+                return false
+            end
+        end
+        return false
+        """
+        raw = self.r.eval(
+            script,
+            len(self._candidate_keys(key)),
+            *self._candidate_keys(key),
+            cutoff,
+            expected_updated,
+        )
+        if not raw:
+            return None
+        try:
+            value = json.loads(raw)
+        except Exception as e:
+            self.logger.error("Failed to parse expired Redis session %s: %s", key, e)
+            return None
+        return value if isinstance(value, dict) else None
 
     def __len__(self) -> int:  # pragma: no cover - approximate
         seen = set()
