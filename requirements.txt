@@ -9,6 +9,9 @@ protobuf
 pydantic-settings>=2.14.1
 pydantic>=2.13.4
 chainlit>=2.11.1
+# Chainlit's LiteralAI/Traceloop dependency still imports LogExporter from the
+# legacy OpenTelemetry SDK module, where it is unavailable starting in 1.46.
+opentelemetry-sdk<1.46.0
 httpx>=0.28.1
 PyJWT>=2.13.0
 python-dotenv>=1.2.2
