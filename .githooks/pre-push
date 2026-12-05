@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ZERO_SHA="0000000000000000000000000000000000000000"
+ran_quality_gates=false
+
+while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+  [[ -n "$local_ref" ]] || continue
+
+  case "$local_ref" in
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+  [[ "$local_sha" != "$ZERO_SHA" ]] || continue
+
+  if [[ -n "${QUALITY_BASE_REF:-}" ]]; then
+    base_ref="$QUALITY_BASE_REF"
+  elif [[ "$remote_ref" == refs/heads/staging || "$remote_ref" == refs/heads/main ]]; then
+    if [[ "$remote_sha" != "$ZERO_SHA" ]]; then
+      base_ref="$remote_sha"
+    elif [[ "$remote_ref" == refs/heads/staging ]]; then
+      base_ref=origin/main
+    else
+      base_ref=origin/staging
+    fi
+  else
+    base_ref=origin/staging
+  fi
+
+  echo "Pre-push quality checks for $local_ref -> $remote_ref"
+  echo "Coverage comparison base: $base_ref"
+  "$REPO_ROOT/scripts/run_pre_push_quality.sh" "$base_ref" "$local_sha"
+  ran_quality_gates=true
+done
+
+if [[ "$ran_quality_gates" == false ]]; then
+  echo "No branch update to validate; skipping pre-push quality checks."
+fi

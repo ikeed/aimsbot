@@ -100,6 +100,31 @@ Lint, type-check, and security scan (the same tools CI runs):
 CI's `quality.yml` additionally enforces an 85% coverage gate on new and changed
 `app/**.py` files, so a PR can fail coverage even when the overall percentage is high.
 
+### Pre-push quality hook
+
+The repository includes `.githooks/pre-push`, which runs the same lint, type, and
+security checks as CI, the non-integration pytest suite with coverage, and the per-file
+85% coverage gate. Enable it once per checkout. In a regular clone, run:
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+In a linked worktree, use worktree-specific configuration instead:
+
+```bash
+git config --worktree core.hooksPath .githooks
+```
+
+The hook requires Python 3.13 with the packages from both requirements files installed.
+It checks `.venv/bin/python`, `.venv-py313/bin/python`, a sibling `<project>-py313-venv`,
+and then `python3.13` on `PATH`; set `AIMSBOT_PYTHON` to use a different interpreter.
+Feature branch pushes compare against `origin/staging`; pushes directly to `staging` or
+`main` compare against the remote branch SHA. Set `QUALITY_BASE_REF` to override the
+comparison base, and fetch that ref before pushing. Tag-only pushes skip the checks.
+Git hooks can be bypassed with
+`--no-verify`, so CI remains the authoritative gate.
+
 ### Engineering constraints
 
 - Never log secrets, full persona prompts, scene text, or unredacted request payloads.
