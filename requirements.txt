@@ -24,4 +24,3 @@ respx>=0.23.1
 
 contextvars
 starlette
-booktype
