@@ -150,14 +150,15 @@ class SessionService:
             from app.services.storage_service import storage_service
             now = time.time()
             cutoff = now - self.memory_ttl_seconds
-            expired = [
-                (sid, v.get("updated"))
-                for sid, v in self._store.items()
-                if isinstance(v, dict)
-                and ("history" in v or "full_history" in v)
-                and isinstance(v.get("updated"), (int, float))
-                and v.get("updated") < cutoff
-            ]
+            expired = []
+            for sid, value in self._store.items():
+                if not isinstance(value, dict) or not (
+                    "history" in value or "full_history" in value
+                ):
+                    continue
+                updated = value.get("updated")
+                if isinstance(updated, (int, float)) and updated < cutoff:
+                    expired.append((sid, updated))
             for sid, expected_updated in expired:
                 mem = self._pop_if_still_expired(
                     sid, expected_updated=expected_updated, cutoff=cutoff
