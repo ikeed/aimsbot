@@ -12,6 +12,7 @@ from app.services.session_initializer import (
     deregister_session_connection,
     initialize_session,
 )
+from app.security.internal_api import require_internal_api
 
 
 class SessionInitRequest(BaseModel):
@@ -36,7 +37,7 @@ def create_session_router(
     logger: logging.Logger,
     get_memory_store: Callable[..., Any],
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(require_internal_api)])
 
     @router.post(ENDPOINT_SESSION)
     async def init_session(

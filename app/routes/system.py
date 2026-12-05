@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import hmac
 import logging
 import time
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.constants import (
@@ -19,6 +20,11 @@ from app.constants import (
     KEY_GAME_OVER,
 )
 from app.persona import DEFAULT_CHARACTER, DEFAULT_SCENE
+from app.security.internal_api import (
+    INTERNAL_USER_HEADER,
+    require_internal_api,
+    user_identity_token,
+)
 
 
 def create_system_router(
@@ -30,13 +36,15 @@ def create_system_router(
     get_request_id: Callable[[Request], str | None],
 ) -> APIRouter:
     router = APIRouter()
+    protected_router = APIRouter(dependencies=[Depends(require_internal_api)])
 
     @router.get(ENDPOINT_HEALTHZ)
     async def healthz():
         return {"status": "ok"}
 
-    @router.get(ENDPOINT_HISTORY)
+    @protected_router.get(ENDPOINT_HISTORY)
     async def history(
+        request: Request,
         sessionId: str | None = None,
         full: bool | None = False,
         memory_store=Depends(get_memory_store),
@@ -51,6 +59,18 @@ def create_system_router(
             if not (sessionId and settings.MEMORY_ENABLED):
                 return {"history": [], "gameOver": False}
             mem = memory_store.get(sessionId) or {}
+            owner = mem.get("user_info") if isinstance(mem, dict) else None
+            owner_id = owner.get("identifier") if isinstance(owner, dict) else None
+            caller_identity = request.headers.get(INTERNAL_USER_HEADER, "")
+            if owner_id and (
+                not isinstance(owner_id, str)
+                or not hmac.compare_digest(
+                    caller_identity, user_identity_token(owner_id)
+                )
+            ):
+                raise HTTPException(status_code=404, detail="Session not found")
+            if not owner_id and caller_identity:
+                raise HTTPException(status_code=404, detail="Session not found")
             game_over = bool(mem.get(KEY_GAME_OVER))
             if full:
                 return {"history": mem.get("full_history") or [], "gameOver": game_over}
@@ -70,11 +90,13 @@ def create_system_router(
                     logger.debug("Failed to parse history item: %s. Error: %s", it, e)
                     continue
             return {"history": out, "gameOver": game_over}
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error("Error retrieving history for session %s: %s", sessionId, e)
             return {"history": [], "gameOver": False}
 
-    @router.get(ENDPOINT_CONFIG)
+    @protected_router.get(ENDPOINT_CONFIG)
     async def config(
         memory_store=Depends(get_memory_store),
         model_check: dict = Depends(get_model_check),
@@ -127,11 +149,11 @@ def create_system_router(
             },
         }
 
-    @router.get(ENDPOINT_MODELCHECK)
+    @protected_router.get(ENDPOINT_MODELCHECK)
     async def modelcheck(model_check: dict = Depends(get_model_check)):
         return {"modelId": settings.MODEL_ID, "region": settings.VERTEX_LOCATION, **model_check}
 
-    @router.get(ENDPOINT_DIAGNOSTICS)
+    @protected_router.get(ENDPOINT_DIAGNOSTICS)
     async def diagnostics(memory_store=Depends(get_memory_store)):
         """Expose effective generation settings to help root-cause truncation issues."""
         return {
@@ -162,7 +184,7 @@ def create_system_router(
             },
         }
 
-    @router.get(ENDPOINT_MODELS)
+    @protected_router.get(ENDPOINT_MODELS)
     def list_models(request: Request):
         """List available google/publisher models in this project+region using ADC.
 
@@ -228,4 +250,5 @@ def create_system_router(
                 "error": {"message": "Internal server error", "code": 500, "requestId": req_id}
             })
 
+    router.include_router(protected_router)
     return router
