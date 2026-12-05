@@ -14,13 +14,3 @@ PyJWT>=2.13.0
 python-dotenv>=1.2.2
 redis>=8.0.0
 jsonschema>=4.26.0
-types-jsonschema>=4.26.0.20260518
-
-# Dev / test (install with: pip install ".[dev]")
-pytest>=9.0.3
-pytest-cov>=7.1.0
-pytest-asyncio>=1.4.0
-respx>=0.23.1
-
-contextvars
-starlette

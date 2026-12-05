@@ -134,6 +134,7 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path
+          from scripts.coverage_gate import files_below_threshold
 
           range_spec = os.environ["RANGE"] if "RANGE" in os.environ else None
           if not range_spec:
@@ -203,12 +204,6 @@ jobs:
           threshold_modified = float(os.environ.get("THRESHOLD_MODIFIED", "0.85"))
           threshold_new = float(os.environ.get("THRESHOLD_NEW", "0.85"))
 
-          def avg(rows: list[tuple[str, float]]) -> float:
-              return sum(rate for _, rate in rows) / len(rows) if rows else 0.0
-
-          modified_avg = avg(modified_files)
-          new_avg = avg(new_files)
-
           print("Changed covered files:")
           for path in changed_files:
               print(f"  - {path} ({statuses.get(path, 'M')})")
@@ -220,25 +215,31 @@ jobs:
               sys.exit(1)
 
           if modified_files:
-              print(f"Modified file average coverage: {modified_avg:.1%}")
+              print(f"Modified file coverage (minimum {threshold_modified:.1%} each):")
               for path, rate in modified_files:
                   print(f"  {path}: {rate:.1%}")
           else:
               print("No covered modified files in this PR")
 
           if new_files:
-              print(f"New file average coverage: {new_avg:.1%}")
+              print(f"New file coverage (minimum {threshold_new:.1%} each):")
               for path, rate in new_files:
                   print(f"  {path}: {rate:.1%}")
           else:
               print("No covered new files in this PR")
 
           failed = False
-          if modified_files and modified_avg < threshold_modified:
-              print("Modified files coverage below threshold", file=sys.stderr)
+          failed_modified = files_below_threshold(modified_files, threshold_modified)
+          failed_new = files_below_threshold(new_files, threshold_new)
+          if failed_modified:
+              print("Modified files below per-file coverage threshold:", file=sys.stderr)
+              for path, rate in failed_modified:
+                  print(f"  {path}: {rate:.1%} < {threshold_modified:.1%}", file=sys.stderr)
               failed = True
-          if new_files and new_avg < threshold_new:
-              print("New files coverage below threshold", file=sys.stderr)
+          if failed_new:
+              print("New files below per-file coverage threshold:", file=sys.stderr)
+              for path, rate in failed_new:
+                  print(f"  {path}: {rate:.1%} < {threshold_new:.1%}", file=sys.stderr)
               failed = True
 
           if failed:
