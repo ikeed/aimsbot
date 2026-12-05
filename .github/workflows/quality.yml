@@ -17,6 +17,7 @@ env:
   MAX_TOKENS: "768"
   AIMS_COACHING_ENABLED: "true"
   AIMS_COACHING_DEFAULT: "true"
+  VALIDATE_MODEL_ON_STARTUP: "false"
   MEMORY_BACKEND: memory
   CHAINLIT_AUTH_SECRET: test-chainlit-secret-for-ci
   OAUTH_GOOGLE_CLIENT_ID: test-client-id-for-ci
