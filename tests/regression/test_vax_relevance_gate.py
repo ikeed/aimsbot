@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from unittest.mock import patch
 
 from app.main import app
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -26,7 +27,7 @@ def local_aims_mapping_mock():
         yield mock_mapping
 
 
-class FakeVertexAimsJSON:
+class FakeGeminiAimsJSON:
     """
     Returns valid JSON for both classifier and patient-reply paths.
     - If prompt includes the classifier tag, emit a classification payload based on the clinician text.
@@ -101,7 +102,7 @@ class FakeVertexAimsJSON:
         return json.dumps({"patient_reply": "Okay, thanks for explaining."})
 
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 @pytest.fixture(autouse=True)
@@ -112,7 +113,7 @@ def setup_env(monkeypatch):
     monkeypatch.setattr(settings, "REGION", "us-central1")
     monkeypatch.setattr(settings, "MODEL_ID", "gemini-3.6-flash")
     monkeypatch.setattr(settings, "AIMS_COACHING_ENABLED", True)
-    monkeypatch.setattr(m, "VertexClient", FakeVertexAimsJSON)
+    monkeypatch.setattr(m, "GeminiClient", FakeGeminiAimsJSON)
     
     # AIMS mapping mock is now handled globally by conftest.py
     

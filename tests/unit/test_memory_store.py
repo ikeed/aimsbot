@@ -62,6 +62,32 @@ def test_in_memory_store_ignores_persist_failure(tmp_path):
     assert store["sid"] == {"history": []}
 
 
+def test_in_memory_store_reads_are_detached_from_saved_sessions():
+    store = InMemoryStore()
+    store["sid"] = {"history": []}
+
+    session = store.get("sid")
+    session["history"].append({"role": "user", "content": "not saved"})
+
+    assert store.get("sid")["history"] == []
+
+
+def test_in_memory_store_compare_and_pop_only_removes_same_expired_version():
+    store = InMemoryStore()
+    store["sid"] = {"history": [], "updated": 10.0}
+
+    assert store.pop_if_expired(
+        "sid", expected_updated=10.0, cutoff=20.0
+    ) == {"history": [], "updated": 10.0}
+    assert store.get("sid") is None
+
+    store["sid"] = {"history": [], "updated": 30.0}
+    assert store.pop_if_expired(
+        "sid", expected_updated=10.0, cutoff=20.0
+    ) is None
+    assert store.get("sid")["updated"] == 30.0
+
+
 def test_redis_store_supports_primary_and_fallback_keys(monkeypatch):
     class FakePipeline:
         def __init__(self, client):
@@ -112,6 +138,25 @@ def test_redis_store_supports_primary_and_fallback_keys(monkeypatch):
             for key in keys:
                 self.data.pop(key, None)
 
+        def eval(self, script, numkeys, *args):
+            keys = args[:numkeys]
+            cutoff, expected_updated = map(float, args[numkeys:])
+            for key in keys:
+                raw = self.data.get(key)
+                if not raw:
+                    continue
+                value = json.loads(raw)
+                updated = value.get("updated")
+                if (
+                    isinstance(updated, (int, float))
+                    and updated == expected_updated
+                    and updated < cutoff
+                ):
+                    del self.data[key]
+                    return raw
+                return False
+            return False
+
     fake_client = FakeRedisClient()
     fake_module = types.SimpleNamespace(
         from_url=lambda url, decode_responses=True: fake_client,
@@ -141,6 +186,22 @@ def test_redis_store_supports_primary_and_fallback_keys(monkeypatch):
     assert store.pop("primary") == {"value": 1}
     assert "aims:session:primary" not in fake_client.data
     assert "legacy:primary" not in fake_client.data
+
+    fake_client.data["aims:session:expired"] = json.dumps(
+        {"history": [], "updated": 10.0}
+    )
+    assert store.pop_if_expired(
+        "expired", expected_updated=10.0, cutoff=20.0
+    ) == {"history": [], "updated": 10.0}
+    assert "aims:session:expired" not in fake_client.data
+
+    fake_client.data["aims:session:refreshed"] = json.dumps(
+        {"history": [], "updated": 30.0}
+    )
+    assert store.pop_if_expired(
+        "refreshed", expected_updated=10.0, cutoff=20.0
+    ) is None
+    assert "aims:session:refreshed" in fake_client.data
 
 
 @pytest.mark.asyncio

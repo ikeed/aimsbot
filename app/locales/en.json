@@ -44,11 +44,7 @@
     "closure_followup_without_literature": "You have a follow-up plan; offer some information to review at home so they can come back with specific questions.",
     "closure_literature_without_followup": "You offered take-home information; also book a follow-up so they know when they can bring questions back.",
     "neutral_framing_tip": "Keep framing neutral and open; invite questions.",
-    "secure_before_inquire": "Ask one open concern question before offering reassurance.",
-    "secure_before_inquire_after_question": "You asked an open question, then moved into reassurance before giving them space to answer.",
-    "secure_before_inquire_after_question_tip": "After asking what's on their mind, pause before offering reassurance.",
-    "secure_before_inquire_reason": "You moved into reassurance before asking about their concerns - try an open question first",
-    "secure_before_inquire_tip": "Ask what's on their mind (e.g., 'What are your thoughts about the vaccines we discussed?') before offering reassurance.",
+    "offer_literature_tip": "You haven't offered anything to take home or booked a follow-up yet; try offering some information to review, or scheduling a follow-up so they know when to bring questions back.",
     "secure_before_mirror": "Mirror the active concern{topic_hint} before offering more education.",
     "secure_before_mirror_analytical_reason": "You're educating before mirroring - try validating their reasoning first; this person values having their logic acknowledged",
     "secure_before_mirror_analytical_tip": "Mirror the reasoning (e.g., 'You want to weigh absolute vs. relative risk individually - did I capture that right?').",
@@ -56,22 +52,22 @@
     "secure_before_mirror_repeat_reason": "You're still educating without mirroring - the concern{topic_hint} hasn't been mirrored yet",
     "secure_before_mirror_repeat_tip": "Mirror the specific concern{topic_hint} before more education.",
     "secure_before_mirror_tip": "Before educating, briefly mirror the concern (e.g., 'It feels like a lot at once - did I get that right?').",
-    "secure_before_mirror_many_reason": "You've had {count} Secure turns without mirroring{topic_hint} - try pausing to mirror before more education",
+    "secure_before_mirror_many_reason": "You've had {count} Secure turns without mirroring the concern{topic_hint} - try pausing to mirror before more education",
     "secure_before_mirror_many_tip": "Pause and mirror: acknowledge the concern{topic_hint} before sharing more facts.",
     "inquire_nudge_tip": "You've been reassuring for a couple of turns now without asking a new open question - there may be more on their mind. Try asking what else they're thinking about.",
     "topic_hints": {
-      "autism": "autism concerns",
-      "immune_load": "immune load or spacing concerns",
-      "side_effects": "side-effect concerns",
-      "ingredients": "ingredient concerns",
-      "schedule_timing": "timing or schedule concerns",
+      "autism": "autism",
+      "immune_load": "immune load or spacing",
+      "side_effects": "side effects",
+      "ingredients": "the ingredients",
+      "schedule_timing": "timing or the schedule",
       "disease_risk": "whether the disease still feels like a real risk",
-      "effectiveness": "effectiveness or benefit concerns",
-      "trust": "trust in the source or information concerns",
+      "effectiveness": "effectiveness or benefit",
+      "trust": "trust in the source or the information",
       "evidence": "wanting to see the underlying data or methodology",
-      "autonomy": "choice or pressure concerns",
+      "autonomy": "choice or pressure",
       "requirements": "school or system requirements",
-      "age_appropriateness": "concerns about whether this is age-appropriate"
+      "age_appropriateness": "whether this is age-appropriate"
     }
   },
   "endgame": {
@@ -91,7 +87,7 @@
       "needs_work": "\ud83d\udccb Needs work \u2014 {pct}% overall"
     },
     "overall_score": "**Overall AIMS score:** {pct}%",
-    "undiscovered_concern_tip": "This doesn't look fully resolved yet -- there's still something on their mind that hasn't come up. Before wrapping up, try a sweep-up question like \"is there anything else on your mind?\"",
+    "undiscovered_concern_tip": "Inquire once more before closing, to be sure nothing else has come up.",
     "fallback_bullets": {
       "default": [
         "**Announce:** lead with a short, non-pushy recommendation and invite input.",
@@ -391,6 +387,8 @@
         "resource",
         "resources",
         "printout",
+        "print out",
+        "printing out",
         "printed information",
         "info sheet",
         "data sources",
@@ -1170,8 +1168,8 @@
     "message_too_large": "Message too large (max 2 KiB)",
     "report_internal_server_error": "Internal server error during report",
     "report_success": "Issue reported and session ended.",
-    "vertex_model_not_found": "Publisher model not found or access denied. Verify MODEL_ID spelling and VERTEX_LOCATION; ensure Vertex AI API is enabled, billing is active, and your ADC principal has roles/aiplatform.user. Use GET /models or /modelcheck to confirm availability in this location. Consider switching MODEL_ID to a GA model available there, such as 'gemini-3.6-flash' or 'gemini-3.5-flash-lite'.",
-    "vertex_upstream": "Upstream error calling Vertex AI"
+    "gemini_model_not_found": "Publisher model not found or access denied. Verify MODEL_ID spelling and VERTEX_LOCATION; ensure Vertex AI API is enabled, billing is active, and your ADC principal has roles/aiplatform.user. Use GET /models or /modelcheck to confirm availability in this location. Consider switching MODEL_ID to a GA model available there, such as 'gemini-3.6-flash' or 'gemini-3.5-flash-lite'.",
+    "gemini_upstream": "Upstream error calling Gemini"
   },
   "templates": {
     "shared": {

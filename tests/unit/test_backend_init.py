@@ -3,8 +3,9 @@ from fastapi.testclient import TestClient
 from app.chat_roles import ROLE_SYSTEM
 from app.main import app, MEMORY_STORE
 from app.services.persona_service import persona_counted_key, persona_counts_key
+from app.security.internal_api import internal_api_headers
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 def test_init_session_backend_persona():

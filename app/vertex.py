@@ -1,29 +1,21 @@
-from typing import Optional, Tuple, List, Dict, Any
-import logging
-import os
 import json
+import logging
+from typing import Any
 
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
 
-# Configurable behavior via env vars
-AUTO_CONTINUE_ON_MAX_TOKENS = os.getenv("AUTO_CONTINUE_ON_MAX_TOKENS", "true").lower() == "true"
-MAX_CONTINUATIONS = int(os.getenv("MAX_CONTINUATIONS", "2"))
-# Continuation strategy tuning
-CONTINUE_TAIL_CHARS = int(os.getenv("CONTINUE_TAIL_CHARS", "500"))
-CONTINUE_INSTRUCTION_ENABLED = os.getenv("CONTINUE_INSTRUCTION_ENABLED", "true").lower() == "true"
-MIN_CONTINUE_GROWTH = int(os.getenv("MIN_CONTINUE_GROWTH", "10"))
 MAX_TOKEN_FINISH_REASONS = frozenset({"MAX_TOKENS", "MAX_TOKEN", "MAX_OUTPUT_TOKENS"})
 
 
 class VertexAIError(Exception):
-    def __init__(self, message: str, status_code: Optional[int] = None):
+    def __init__(self, message: str, status_code: int | None = None):
         super().__init__(message)
         self.status_code = status_code
 
 
-def extract_status_code(e: APIError) -> Optional[int]:
+def extract_status_code(e: APIError) -> int | None:
     """Pull an integer HTTP status code from a google.genai.errors.APIError."""
     for attr in ("code", "status_code", "status"):
         raw = getattr(e, attr, None)
@@ -35,7 +27,7 @@ def extract_status_code(e: APIError) -> Optional[int]:
     return None
 
 
-def get_usage_count(usage: Any, *names: str) -> Optional[int]:
+def get_usage_count(usage: Any, *names: str) -> int | None:
     for name in names:
         value = getattr(usage, name, None) if usage else None
         if value is None:
@@ -52,7 +44,7 @@ class VertexClient:
         self.project = project
         self.region = region
         self.model_id = model_id
-        self._client: Optional[genai.Client] = None
+        self._client: genai.Client | None = None
 
     def _get_client(self) -> genai.Client:
         """Return a cached Gen AI client configured for Vertex AI.
@@ -70,7 +62,7 @@ class VertexClient:
         return self._client
 
     @staticmethod
-    def _sanitize_response_schema(schema: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def _sanitize_response_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
         """Return a copy of the schema with any $-prefixed meta-keys removed.
         Vertex AI responseSchema does not accept "$schema" or other $-draft keys.
         """
@@ -79,7 +71,7 @@ class VertexClient:
 
         def _clean(obj):
             if isinstance(obj, dict):
-                out: Dict[str, Any] = {}
+                out: dict[str, Any] = {}
                 for k, v in obj.items():
                     if isinstance(k, str) and k.startswith("$"):
                         continue
@@ -94,7 +86,7 @@ class VertexClient:
         return cleaned if isinstance(cleaned, dict) and len(cleaned) > 0 else None
 
     @staticmethod
-    def _normalize_thinking_level(value: Optional[str]) -> Optional[types.ThinkingLevel]:
+    def _normalize_thinking_level(value: str | None) -> types.ThinkingLevel | None:
         if not value:
             return None
         normalized = str(value).strip().upper()
@@ -150,9 +142,7 @@ class VertexClient:
 
         need_space = False
         if left_ch and right_ch and (not left_ch.isspace()) and (not right_ch.isspace()):
-            if left_ch in no_space_after:
-                need_space = False
-            elif right_ch in no_space_before:
+            if left_ch in no_space_after or right_ch in no_space_before:
                 need_space = False
             elif is_word(left_ch) and is_word(right_ch):
                 # word-to-word boundary → insert a single space
@@ -161,10 +151,7 @@ class VertexClient:
                 # sentence boundary without a space
                 need_space = True
 
-        if need_space:
-            joined = base_s + " " + right_tail
-        else:
-            joined = base_s + right_tail
+        joined = base_s + " " + right_tail if need_space else base_s + right_tail
 
         return joined.strip()
 
@@ -172,11 +159,11 @@ class VertexClient:
         self,
         temperature: float,
         max_tokens: int,
-        system_instruction: Optional[str],
-        response_mime_type: Optional[str],
-        response_schema: Optional[Dict[str, Any]],
-        thinking_budget: Optional[int] = None,
-        thinking_level: Optional[str] = None,
+        system_instruction: str | None,
+        response_mime_type: str | None,
+        response_schema: dict[str, Any] | None,
+        thinking_budget: int | None = None,
+        thinking_level: str | None = None,
     ) -> types.GenerateContentConfig:
         """Build a GenerateContentConfig for the Gen AI SDK."""
         _resp_mime = response_mime_type or "text/plain"
@@ -186,7 +173,7 @@ class VertexClient:
             else None
         )
 
-        config_kwargs: Dict[str, Any] = {
+        config_kwargs: dict[str, Any] = {
             "temperature": temperature,
             "max_output_tokens": max_tokens,
             "response_mime_type": _resp_mime,
@@ -207,7 +194,7 @@ class VertexClient:
         return types.GenerateContentConfig(**config_kwargs)
 
     @staticmethod
-    def _extract_response(response) -> Tuple[str, Dict[str, Any]]:
+    def _extract_response(response) -> tuple[str, dict[str, Any]]:
         """Extract text and metadata from a Gen AI SDK response.
 
         Filters out thinking parts (thought=True) so they don't contaminate
@@ -217,7 +204,7 @@ class VertexClient:
         thought_txt = ""
         parts_count = 0
         fr = None
-        safety_summary: List[Dict[str, Any]] = []
+        safety_summary: list[dict[str, Any]] = []
 
         candidates = getattr(response, "candidates", None) or []
         if candidates:
@@ -253,7 +240,7 @@ class VertexClient:
 
         # Usage metadata
         usage = getattr(response, "usage_metadata", None)
-        meta: Dict[str, Any] = {
+        meta: dict[str, Any] = {
             "finishReason": fr,
             "promptTokens": getattr(usage, "prompt_token_count", None) if usage else None,
             "candidatesTokens": getattr(usage, "candidates_token_count", None) if usage else None,
@@ -277,11 +264,11 @@ class VertexClient:
         prompt: str,
         temperature: float = 0.2,
         max_tokens: int = 1024,
-        system_instruction: Optional[str] = None,
-        response_mime_type: Optional[str] = None,
-        response_schema: Optional[Dict[str, Any]] = None,
-        thinking_budget: Optional[int] = None,
-        thinking_level: Optional[str] = None,
+        system_instruction: str | None = None,
+        response_mime_type: str | None = None,
+        response_schema: dict[str, Any] | None = None,
+        thinking_budget: int | None = None,
+        thinking_level: str | None = None,
     ) -> str:
         """Native async generation using the Gen AI SDK.
 
@@ -352,20 +339,28 @@ class VertexClient:
         prompt: str,
         temperature: float = 0.2,
         max_tokens: int = 1024,
-        system_instruction: Optional[str] = None,
-        response_mime_type: Optional[str] = None,
-        response_schema: Optional[Dict[str, Any]] = None,
-        thinking_budget: Optional[int] = None,
-        thinking_level: Optional[str] = None,
+        system_instruction: str | None = None,
+        response_mime_type: str | None = None,
+        response_schema: dict[str, Any] | None = None,
+        thinking_budget: int | None = None,
+        thinking_level: str | None = None,
     ) -> tuple[str, dict]:
         """Generate text and return both the text and useful metadata for logging.
 
-        If the model halts with finishReason == MAX_TOKENS and AUTO_CONTINUE_ON_MAX_TOKENS
-        is enabled, this method will automatically send up to MAX_CONTINUATIONS
-        "continue" turns and concatenate the results.
+        If the model halts with finishReason == MAX_TOKENS and automatic continuation
+        is enabled in settings, this method sends the configured number of "continue"
+        turns and concatenates the results.
 
         The return shape is (text, meta_dict).
         """
+        from app.config import settings
+
+        auto_continue = settings.AUTO_CONTINUE_ON_MAX_TOKENS
+        max_continuations = settings.MAX_CONTINUATIONS
+        continue_tail_chars = settings.CONTINUE_TAIL_CHARS
+        continue_instruction_enabled = settings.CONTINUE_INSTRUCTION_ENABLED
+        min_continue_growth = settings.MIN_CONTINUE_GROWTH
+
         try:
             client = self._get_client()
             config = self._build_config(
@@ -404,13 +399,13 @@ class VertexClient:
             continuation_count = 0
             no_progress_break = False
             while (
-                AUTO_CONTINUE_ON_MAX_TOKENS
+                auto_continue
                 and meta_local.get("finishReason") in MAX_TOKEN_FINISH_REASONS
-                and continuation_count < MAX_CONTINUATIONS
+                and continuation_count < max_continuations
             ):
                 continuation_count += 1
-                tail = (text or "")[-CONTINUE_TAIL_CHARS:]
-                if CONTINUE_INSTRUCTION_ENABLED:
+                tail = (text or "")[-continue_tail_chars:]
+                if continue_instruction_enabled:
                     cont_prompt = (
                         "Please continue exactly where you left off without repeating previous text.\n"
                         "Tail context follows. Continue seamlessly after it:\n" + tail + "\n(End of tail)"
@@ -420,7 +415,7 @@ class VertexClient:
 
                 self.logger.debug(
                     "Auto-continue #%s (tail_chars=%s, instr=%s)",
-                    continuation_count, len(tail), CONTINUE_INSTRUCTION_ENABLED,
+                    continuation_count, len(tail), continue_instruction_enabled,
                 )
                 next_resp = chat.send_message(cont_prompt)
                 next_text, next_meta = self._extract_response(next_resp)
@@ -438,7 +433,7 @@ class VertexClient:
                     "textLen": len(text),
                 })
 
-                if len(text) - prev_len < MIN_CONTINUE_GROWTH:
+                if len(text) - prev_len < min_continue_growth:
                     no_progress_break = True
                     break
                 if next_meta.get("finishReason") not in MAX_TOKEN_FINISH_REASONS:
@@ -466,8 +461,8 @@ class VertexClient:
                 "continuationCount": continuation_count,
                 "transport": "genai_sdk",
                 "noProgressBreak": no_progress_break,
-                "continueTailChars": CONTINUE_TAIL_CHARS,
-                "continuationInstructionEnabled": CONTINUE_INSTRUCTION_ENABLED,
+                "continueTailChars": continue_tail_chars,
+                "continuationInstructionEnabled": continue_instruction_enabled,
             }
 
             return text, meta

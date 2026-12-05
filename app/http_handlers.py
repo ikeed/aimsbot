@@ -4,7 +4,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 module_logger = logging.getLogger(__name__)
 
 
-def get_request_id(request: Request) -> Optional[str]:
+def get_request_id(request: Request) -> str | None:
     header = request.headers.get("x-cloud-trace-context") or request.headers.get("x-request-id")
     if header:
         return header
@@ -59,7 +59,7 @@ def install_http_handlers(app: FastAPI, *, settings: Any, logger: logging.Logger
     @app.exception_handler(RequestValidationError)
     async def on_validation_error(request: Request, exc: RequestValidationError):
         req_id = get_request_id(request)
-        body_logged = await _request_body_for_log(request)
+        body_logged = await _request_body_for_log(request, settings=settings)
 
         logger.warning(json.dumps({
             "event": "request_validation_error",
@@ -76,14 +76,15 @@ def install_http_handlers(app: FastAPI, *, settings: Any, logger: logging.Logger
     @app.exception_handler(Exception)
     async def on_unhandled_exception(request: Request, exc: Exception):
         req_id = get_request_id(request)
-        logger.exception("Unhandled application exception: %s", exc)
+        # One structured log line per error; exc_info carries the traceback
+        # instead of a second, separately-formatted logger.exception() line.
         logger.error(json.dumps({
             "event": "unhandled_exception",
             "error": str(exc),
             "requestId": req_id,
             "path": request.url.path,
             "method": request.method,
-        }))
+        }), exc_info=exc)
         return JSONResponse(
             status_code=500,
             content={"error": {"message": "Internal server error", "code": 500, "requestId": req_id}},
@@ -96,16 +97,11 @@ def install_http_handlers(app: FastAPI, *, settings: Any, logger: logging.Logger
         request.state.request_id = req_id
 
         start = time.time()
+        # Reading the body here is safe for downstream handlers: Starlette's
+        # BaseHTTPMiddleware wraps this request in a _CachedRequest whose
+        # wrapped_receive replays the cached body to the downstream app once
+        # .body() has been called in a dispatch function.
         body_bytes = await _read_body(request)
-
-        async def receive():
-            return {"type": "http.request", "body": body_bytes, "more_body": False}
-
-        try:
-            request._receive = receive  # type: ignore[attr-defined]
-        except Exception as e:
-            logger.debug("Failed to patch request._receive: %s", e)
-            pass
 
         client_host = request.client.host if request.client is not None else None
         logger.info(json.dumps({
@@ -123,13 +119,12 @@ def install_http_handlers(app: FastAPI, *, settings: Any, logger: logging.Logger
             response = await call_next(request)
         except Exception as exc:
             latency_ms = int((time.time() - start) * 1000)
-            logger.exception("Unhandled exception processing request: %s", exc)
             logger.error(json.dumps({
                 "event": "request_error",
                 "requestId": req_id,
                 "latencyMs": latency_ms,
                 "error": str(exc),
-            }))
+            }), exc_info=True)
             raise
 
         try:
@@ -142,21 +137,52 @@ def install_http_handlers(app: FastAPI, *, settings: Any, logger: logging.Logger
         return response
 
 
-async def _request_body_for_log(request: Request) -> Any:
-    body_logged = None
-    if request.method in ("POST", "PUT", "PATCH"):
-        raw = await _read_body(request)
-        if raw:
-            try:
-                body_logged = json.loads(raw.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError) as e:
-                module_logger.debug("Failed to decode request body as JSON: %s", e)
-                try:
-                    body_logged = raw.decode("utf-8", errors="replace")
-                except Exception as e:
-                    module_logger.debug("Failed to decode request body as UTF-8: %s", e)
-                    body_logged = "<binary>"
-    return body_logged
+# Request-body fields hidden from logs unless DEBUG_MODE -- per docs/developer-setup.md,
+# never log persona prompts, scene text, or the clinician's actual message.
+_REDACTED_BODY_FIELDS = ("character", "scene", "message")
+
+
+def _redact_body_fields(body: Any, *, settings: Any) -> Any:
+    if not settings.DEBUG_MODE and isinstance(body, dict):
+        for field in _REDACTED_BODY_FIELDS:
+            if field in body:
+                body[field] = "<hidden>"
+    return body
+
+
+def _safe_body_for_log(body_bytes: bytes, *, settings: Any) -> Any:
+    """Redact a request body for logging, or hide it if it can't be parsed.
+
+    Redaction works by field name, so it can only be applied to a JSON object.
+    Anything else (malformed JSON, a bare array, binary) can't be redacted
+    field-by-field, so it is withheld entirely unless DEBUG_MODE -- emitting it
+    raw is how persona prompts and clinician messages leaked into logs before.
+    """
+    try:
+        parsed = json.loads(body_bytes.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        module_logger.debug("Request body is not decodable JSON: %s", e)
+        parsed = None
+
+    if isinstance(parsed, dict):
+        return _redact_body_fields(parsed, settings=settings)
+
+    if not settings.DEBUG_MODE:
+        return "<unparsed body hidden>"
+    try:
+        return body_bytes.decode("utf-8", errors="replace")
+    except Exception as e:  # pragma: no cover - errors="replace" does not raise
+        module_logger.debug("Failed to decode request body as UTF-8: %s", e)
+        return "<binary>"
+
+
+async def _request_body_for_log(request: Request, *, settings: Any) -> Any:
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return None
+    raw = await _read_body(request)
+    if not raw:
+        return None
+    return _safe_body_for_log(raw, settings=settings)
 
 
 async def _read_body(request: Request) -> bytes:
@@ -168,24 +194,24 @@ async def _read_body(request: Request) -> bytes:
 
 
 def _body_preview_for_log(body_bytes: bytes, *, settings: Any) -> Any:
-    body_preview = body_bytes[:settings.LOG_REQUEST_BODY_MAX]
-    if not body_preview:
+    """Redacted, size-capped preview of a request body.
+
+    The cap is applied AFTER parsing and redacting, never before. Truncating
+    first corrupted the JSON for any body larger than the cap, which fell
+    through to the raw-text branch and logged the clinician's message and the
+    persona prompt verbatim -- a real /chat payload is ~2KB against a 1KB
+    default cap, so that was every coaching turn.
+    """
+    cap = int(getattr(settings, "LOG_REQUEST_BODY_MAX", 0) or 0)
+    if not body_bytes or cap <= 0:
         return None
-    try:
-        body_logged = json.loads(body_preview.decode("utf-8"))
-        if not settings.DEBUG_MODE and isinstance(body_logged, dict):
-            if "character" in body_logged:
-                body_logged["character"] = "<hidden>"
-            if "scene" in body_logged:
-                body_logged["scene"] = "<hidden>"
-        return body_logged
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        module_logger.debug("Failed to decode body preview as JSON: %s", e)
-        try:
-            return body_preview.decode("utf-8", errors="replace")
-        except Exception as e:
-            module_logger.debug("Failed to decode body preview as UTF-8: %s", e)
-            return "<binary>"
+
+    safe = _safe_body_for_log(body_bytes, settings=settings)
+    if isinstance(safe, str):
+        return safe[:cap]
+
+    rendered = json.dumps(safe, default=str)
+    return safe if len(rendered) <= cap else rendered[:cap]
 
 
 def _headers_for_log(request: Request, *, settings: Any) -> dict | None:

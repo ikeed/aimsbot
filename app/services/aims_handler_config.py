@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 
 @dataclass(frozen=True)
-class AimsVertexConfig:
+class AimsGeminiConfig:
     project_id: str
     region: str
     vertex_location: str
@@ -16,11 +17,19 @@ class AimsVertexConfig:
     classifier_thinking_budget: int | None
     temperature: float
     max_tokens: int
+    # Per-call tuning. Defaults here match app/config.py's Settings defaults so a caller
+    # that omits them (tests constructing a handler directly) behaves as production does.
+    classify_temperature: float = 0.1
+    classify_max_tokens: int = 4096
+    classify_budget_s: float = 60.0
+    reply_max_tokens: int | None = None
+    heuristic_fallback_enabled: bool = False
     client_cls: Any = None
 
     @classmethod
-    def from_mapping(cls, config: Mapping[str, Any]) -> "AimsVertexConfig":
+    def from_mapping(cls, config: Mapping[str, Any]) -> AimsGeminiConfig:
         classifier_thinking_budget = config.get("classifier_thinking_budget")
+        reply_max_tokens = config.get("reply_max_tokens")
         return cls(
             project_id=config["project_id"],
             region=config["region"],
@@ -36,6 +45,13 @@ class AimsVertexConfig:
             ),
             temperature=float(config["temperature"]),
             max_tokens=int(config["max_tokens"]),
+            classify_temperature=float(config.get("classify_temperature", 0.1)),
+            classify_max_tokens=int(config.get("classify_max_tokens", 4096)),
+            classify_budget_s=float(config.get("classify_budget_s", 60.0)),
+            reply_max_tokens=(
+                int(reply_max_tokens) if reply_max_tokens is not None else None
+            ),
+            heuristic_fallback_enabled=bool(config.get("heuristic_fallback_enabled", False)),
             client_cls=config.get("client_cls"),
         )
 
@@ -46,7 +62,7 @@ class AimsMemoryConfig:
     max_turns: int
 
     @classmethod
-    def from_mapping(cls, config: Mapping[str, Any]) -> "AimsMemoryConfig":
+    def from_mapping(cls, config: Mapping[str, Any]) -> AimsMemoryConfig:
         return cls(
             enabled=bool(config["enabled"]),
             max_turns=int(config["max_turns"]),

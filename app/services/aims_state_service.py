@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -20,7 +21,6 @@ from app.constants import (
 )
 from app.message_catalog import message, message_list, message_map
 from app.services.aims_metrics_service import AimsMetricsService
-from app.services.coaching_tip_sanitizer import opens_with_open_concern_question
 from app.services.conversation_service import (
     apply_concern_events,
     mark_mirrored_multi,
@@ -69,6 +69,14 @@ class AimsStateService:
         if mem is None:
             return
 
+        # mem.setdefault below inserts the state dict into mem immediately and
+        # every subsequent step mutates it in place, so an exception partway
+        # through would otherwise leave a half-updated state behind while the
+        # except block swallows the failure. Snapshot first so a failed turn's
+        # state update either fully lands or fully doesn't.
+        had_prior_state = KEY_AIMS_STATE in mem
+        prior_state = copy.deepcopy(mem.get(KEY_AIMS_STATE)) if had_prior_state else None
+
         try:
             seeded_concerns = self._seed_parent_concerns(mem)
             state = mem.setdefault(
@@ -81,6 +89,11 @@ class AimsStateService:
                     "parent_concerns": seeded_concerns,
                 },
             )
+            # Captured before apply_concern_events runs below, so this reflects the
+            # turn's starting value - _update_sweep_attempt_tracking needs to compare
+            # "was something undiscovered going into this turn" against the recomputed
+            # value after the turn's own discovery matching has had its chance.
+            was_undiscovered_before = bool(state.get("is_undiscovered_concerns"))
             step_main = cls_payload.get("step")
             steps = self.component_steps(step_main, cls_payload.get("steps"))
             handled_events = apply_concern_events(
@@ -116,6 +129,8 @@ class AimsStateService:
                 mark_secured_by_topic(state, clinician_message, self.secure_topical_cues())
 
             self._recompute_undiscovered_concerns(state)
+            self._update_sweep_attempt_tracking(state, steps, was_undiscovered_before)
+            self._update_closure_signals(state, clinician_message)
 
             character = mem.get(SESSION_CHARACTER)
             self.apply_coaching_guidance(
@@ -134,6 +149,12 @@ class AimsStateService:
 
         except Exception as e:
             self._logger.exception("AIMS state update failed: %s", e)
+            # Restore the turn's starting state rather than leaving whatever
+            # partial mutation the failure interrupted (see snapshot above).
+            if had_prior_state:
+                mem[KEY_AIMS_STATE] = prior_state
+            else:
+                mem.pop(KEY_AIMS_STATE, None)
 
     @staticmethod
     def _seed_parent_concerns(mem: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -188,6 +209,59 @@ class AimsStateService:
         else:
             state["is_undiscovered_concerns"] = not bool(concerns)
 
+    @staticmethod
+    def _update_sweep_attempt_tracking(
+        state: dict[str, Any], steps: list[str], was_undiscovered_before: bool
+    ) -> None:
+        """Track whether the clinician has genuinely tried to surface a hidden concern.
+
+        A checklist concern's is_discovered only flips via the classifier's structured
+        semantic matching (see conversation_service.apply_concern_events) - never merely
+        because the clinician asked an open question and the patient said "no, that's
+        everything." Without this, a persona that simply never volunteers a checklist
+        topic leaves is_undiscovered_concerns permanently true, and the endgame backstop
+        (aims_endgame_service.py) blocks every closing turn forever with no way out.
+
+        This counts a turn as a genuine sweep attempt only when Inquire was present AND
+        something was still undiscovered going in AND it's STILL undiscovered after this
+        turn's own recompute - i.e. the clinician asked, and it didn't surface anything.
+        One such attempt is treated as sufficient signal (a real "no" is real
+        information; asking the identical question again isn't going to produce a
+        different answer) - see aims_endgame_service.py for how this is consumed.
+        """
+        if not was_undiscovered_before:
+            return
+        if state.get("is_undiscovered_concerns"):
+            if STEP_INQUIRE in steps:
+                attempts = int(state.get("sweep_inquire_attempts_since_undiscovered", 0) or 0) + 1
+                state["sweep_inquire_attempts_since_undiscovered"] = attempts
+                if attempts >= 1:
+                    # Sticky - deliberately never reset back to False once set. This is
+                    # consumed as a one-way "the clinician has genuinely tried" signal
+                    # for the endgame bypass; un-sticking it would let a single later
+                    # discovery re-arm the backstop's most restrictive state right when
+                    # the conversation is closest to resolving.
+                    state["patient_unreceptive_to_further_inquire"] = True
+            # else: neither Secure-only nor any other non-Inquire turn changes the
+            # counter - only a genuine Inquire attempt counts, matching the "unchanged
+            # on neither" spirit of _apply_inquire_nudge's own counter.
+        else:
+            state["sweep_inquire_attempts_since_undiscovered"] = 0
+
+    @classmethod
+    def _update_closure_signals(cls, state: dict[str, Any], clinician_message: str) -> None:
+        """Track, across the whole session, whether literature/follow-up were offered.
+
+        Sticky (only ever sets True, never unsets) - this replaces _add_closure_plan_tip's
+        old behavior of re-scanning only the current turn's text, which missed anything
+        offered earlier in the conversation. Reuses the existing cue matchers as-is.
+        """
+        text = (clinician_message or "").lower()
+        if cls._has_closure_literature(text):
+            state["literature_offered"] = True
+        if any(cue in text for cue in cls.CLOSURE_FOLLOWUP_CUES):
+            state["followup_confirmed"] = True
+
     def _apply_inquire_nudge(
         self,
         cls_payload: dict[str, Any],
@@ -201,8 +275,10 @@ class AimsStateService:
         overall behavior, not a specific concern). Increments on any turn with
         STEP_SECURE present, resets to 0 on any turn with STEP_INQUIRE present
         (both including compounds), left unchanged on a turn with neither.
-        Fires the same flat text every qualifying turn - no escalation tiers,
-        unlike secure_before_mirror.
+        The tip itself only ever renders on a turn containing STEP_SECURE, so
+        it cannot describe a Mirror-only turn as "reassuring". Fires the same
+        flat text every qualifying turn - no escalation tiers, unlike
+        secure_before_mirror.
         """
         counter = int(state.get("secure_since_inquire_count", 0) or 0)
         if STEP_INQUIRE in steps:
@@ -210,6 +286,13 @@ class AimsStateService:
         elif STEP_SECURE in steps:
             counter += 1
         state["secure_since_inquire_count"] = counter
+
+        # Only surface the nudge on a turn that actually included Secure. The
+        # counter survives turns with neither step, so without this the tip can
+        # land on a Mirror-only turn and tell the clinician they have "been
+        # reassuring" when this turn was a mirror.
+        if STEP_SECURE not in steps:
+            return
 
         if counter < 2 or not state.get("is_undiscovered_concerns"):
             return
@@ -336,8 +419,7 @@ class AimsStateService:
                 character,
                 prefer_structured_feedback=has_structured_feedback,
             )
-        if self._heuristic_fallback_enabled:
-            self._add_closure_plan_tip(cls_payload, state, clinician_message)
+        self._add_closure_plan_tip(cls_payload, state, clinician_message)
 
     def _apply_secure_guidance(
         self,
@@ -349,52 +431,25 @@ class AimsStateService:
         *,
         prefer_structured_feedback: bool = False,
     ) -> None:
-        is_undiscovered_concerns = state.get("is_undiscovered_concerns", True)
-        if is_undiscovered_concerns:
-            opened_with_concern_question = self._observed_open_concern_question(cls_payload)
-            if (
-                opened_with_concern_question is None
-                and self._heuristic_fallback_enabled
-            ):
-                opened_with_concern_question = opens_with_open_concern_question(clinician_message)
-            if prefer_structured_feedback:
-                code = (
-                    "secure_before_inquire_after_question"
-                    if opened_with_concern_question
-                    else "secure_before_inquire"
-                )
-                text_key = (
-                    "state_feedback.secure_before_inquire_after_question"
-                    if opened_with_concern_question
-                    else "state_feedback.secure_before_inquire"
-                )
-                self._append_feedback_item(
-                    cls_payload,
-                    step=STEP_SECURE,
-                    code=code,
-                    text=message(text_key),
-                )
-            else:
-                if opened_with_concern_question:
-                    reason = message("state_feedback.secure_before_inquire_after_question")
-                    tip = message("state_feedback.secure_before_inquire_after_question_tip")
-                else:
-                    reason = message("state_feedback.secure_before_inquire_reason")
-                    tip = message("state_feedback.secure_before_inquire_tip")
-                cls_payload["reasons"] = [reason] + (cls_payload.get("reasons") or [])
-                cls_payload.setdefault("tips", []).append(tip)
-            try:
-                cls_payload["score"] = min(2, int(cls_payload.get("score", 2)))
-            except Exception as e:
-                self._logger.debug("Score normalization failed (secure before inquire): %s", e)
-                cls_payload["score"] = 2
-            recent = state.get("recent_coaching") or []
-            recent.append("secure_before_inquire")
-            state["recent_coaching"] = recent[-3:]
-
+        # Securing before inquiring is not a thing this can detect, and asking a
+        # question then reassuring in the same turn is not "you didn't wait for the
+        # answer" -- it is a failure to Mirror. AIMS runs Announce -> Inquire ->
+        # Mirror -> Secure, so an Inquire+Secure turn has skipped Mirror, and
+        # secure_before_mirror below is the feedback that says so. Both
+        # secure_before_inquire variants have therefore been removed rather than
+        # rephrased; neither described the actual error.
+        #
+        # The mirror check is deliberately NOT gated on is_undiscovered_concerns.
+        # _has_material_unmirrored_concern is already per-concern - it asks whether
+        # a DISCOVERED concern is still unmirrored - so whether some other concern
+        # remains undiscovered elsewhere in the checklist has no bearing on it.
+        # That extra condition suppressed the mirror-skip penalty for whole
+        # sessions; docs/aims/concern-checklist-plan.md records a live case where
+        # neither of Ethan's concerns was ever mirrored and the "Important:"-tier
+        # penalty could never fire because of it.
         needs_mirror = self._has_material_unmirrored_concern(state)
 
-        if needs_mirror and not is_undiscovered_concerns:
+        if needs_mirror:
             state["secure_before_mirror_total"] = int(state.get("secure_before_mirror_total", 0)) + 1
             unmirrored_topics = self._unmirrored_topics_requiring_feedback(state)
             state["secure_before_mirror_last_topic_hint"] = self._user_facing_topic_hint(
@@ -420,34 +475,89 @@ class AimsStateService:
         return cues
 
     @classmethod
+    def _closure_plan_ready(cls, state: dict[str, Any], *, unreceptive: bool) -> bool:
+        """Is the conversation actually near closure?
+
+        Gates the "you haven't offered anything to take home" nudge, which tells
+        the clinician to start wrapping up.
+
+        Every condition must hold, per the specification: all concerns
+        discovered, mirrored AND secured, AND the patient is no longer
+        receptive. These are conjunctive. An earlier version treated
+        unreceptive as an alternative that short-circuited the rest, which made
+        the whole check dead: patient_unreceptive_to_further_inquire is set
+        after a single Inquire that does not immediately surface a checklist
+        topic, so it is true from turn 1 of essentially every conversation and
+        the nudge fired mid-conversation regardless.
+        """
+        if state.get("is_undiscovered_concerns"):
+            return False
+        concerns = state.get("parent_concerns") or []
+        if not concerns:
+            return False
+        if not all(
+            concern.get("is_mirrored") and concern.get("is_secured")
+            for concern in concerns
+        ):
+            return False
+        return unreceptive
+
+    @classmethod
     def _add_closure_plan_tip(
         cls,
         cls_payload: dict[str, Any],
         state: dict[str, Any],
-        clinician_message: str,
+        _clinician_message: str,
     ) -> None:
-        if cls._has_structured_feedback(cls_payload):
-            return
-        if cls_payload.get("tips"):
-            return
+        """Nudge toward completing the closure plan: literature and/or a follow-up.
+
+        Reads the session-level literature_offered/followup_confirmed flags (set by
+        _update_closure_signals every turn) rather than re-scanning only the current
+        turn's text, so an offer made several turns ago is still remembered.
+
+        The mirrored-completeness gate is bypassed when
+        patient_unreceptive_to_further_inquire is set: once the clinician has genuinely
+        tried to surface a hidden concern and the patient isn't giving anything more,
+        nothing further can be mirrored, and this nudge is exactly the guidance that
+        scenario needs - suppressing it here would silently defeat the whole point of
+        tracking that flag.
+        """
         if STEP_SECURE not in cls.component_steps(cls_payload.get("step"), cls_payload.get("steps")):
             return
 
         concerns = state.get("parent_concerns") or []
-        if concerns and not all(concern.get("is_mirrored") for concern in concerns):
+        unreceptive = bool(state.get("patient_unreceptive_to_further_inquire"))
+        if concerns and not all(concern.get("is_mirrored") for concern in concerns) and not unreceptive:
             return
 
-        text = (clinician_message or "").lower()
-        has_literature = cls._has_closure_literature(text)
-        has_followup = any(cue in text for cue in cls.CLOSURE_FOLLOWUP_CUES)
+        has_literature = bool(state.get("literature_offered"))
+        has_followup = bool(state.get("followup_confirmed"))
+
         if has_followup and not has_literature:
-            cls_payload["tips"] = [
-                message("state_feedback.closure_followup_without_literature")
-            ]
+            code = "closure_followup_without_literature"
+            text = message("state_feedback.closure_followup_without_literature")
         elif has_literature and not has_followup:
-            cls_payload["tips"] = [
-                message("state_feedback.closure_literature_without_followup")
-            ]
+            code = "closure_literature_without_followup"
+            text = message("state_feedback.closure_literature_without_followup")
+        elif not has_literature and not has_followup:
+            # The other two branches are safe on any Secure turn: the clinician has
+            # already signalled they are closing (offered literature / booked a
+            # follow-up), so completing the plan is apt guidance. THIS branch is
+            # different - it tells a clinician to start wrapping up, which is wrong
+            # unless the conversation is genuinely near closure. Reported from
+            # production: it fired on turn 3 while concerns were still undiscovered
+            # and nothing had been secured.
+            if not cls._closure_plan_ready(state, unreceptive=unreceptive):
+                return
+            code = "offer_literature"
+            text = message("state_feedback.offer_literature_tip")
+        else:
+            return  # both already offered - nothing to nudge
+
+        if cls._has_structured_feedback(cls_payload):
+            cls._append_feedback_item(cls_payload, step=STEP_SECURE, code=code, text=text)
+        elif not cls_payload.get("tips"):
+            cls_payload["tips"] = [text]
 
     @classmethod
     def _has_closure_literature(cls, text: str) -> bool:
@@ -535,6 +645,7 @@ class AimsStateService:
             )
 
         self._remove_redundant_mirror_feedback_items(cls_payload)
+        self._remove_secure_praise_before_mirror(cls_payload)
         self._append_feedback_item(
             cls_payload,
             step=STEP_SECURE,
@@ -567,19 +678,28 @@ class AimsStateService:
         cls_payload["feedback_items"] = [item for item in items if not _is_redundant(item)]
 
     @staticmethod
+    def _remove_secure_praise_before_mirror(cls_payload: dict[str, Any]) -> None:
+        """Drop praise for this turn's Secure content when the turn is about to be
+        flagged with the "secure before mirror" Important item -- praising the same
+        content the Important item calls premature undermines the correction."""
+        items = cls_payload.get("feedback_items")
+        if not isinstance(items, list):
+            return
+
+        def _is_secure_praise(item: Any) -> bool:
+            if not isinstance(item, dict):
+                return False
+            return (
+                str(item.get("tone") or "").strip().lower() == "praise"
+                and item.get("step") == STEP_SECURE
+            )
+
+        cls_payload["feedback_items"] = [item for item in items if not _is_secure_praise(item)]
+
+    @staticmethod
     def _has_structured_feedback(cls_payload: dict[str, Any]) -> bool:
         return bool(cls_payload.get("feedback_items") or cls_payload.get("step_feedback"))
 
-    @staticmethod
-    def _observed_open_concern_question(cls_payload: dict[str, Any]) -> bool | None:
-        observations = cls_payload.get("observations")
-        model_dump = getattr(observations, "model_dump", None)
-        if callable(model_dump):
-            observations = model_dump()
-        if not isinstance(observations, dict):
-            return None
-        value = observations.get("open_concern_question_present")
-        return value if isinstance(value, bool) else None
 
     @staticmethod
     def _append_feedback_item(
@@ -593,7 +713,7 @@ class AimsStateService:
         for item in items:
             if isinstance(item, dict) and item.get("code") == code:
                 return
-            if hasattr(item, "code") and getattr(item, "code") == code:
+            if hasattr(item, "code") and item.code == code:
                 return
         items.append(
             {
@@ -619,6 +739,15 @@ class AimsStateService:
         topics: list[str] = []
         for concern in concerns:
             if concern.get("is_mirrored"):
+                continue
+            # A concern the patient has never raised cannot have been mirrored,
+            # so it is not a mirroring failure. Without this, a checklist entry
+            # that never came up made every Secure turn look like "you moved into
+            # education before mirroring the concern" -- naming a concern the
+            # clinician had no way to know about. The caller used to mask this by
+            # additionally requiring not is_undiscovered_concerns, which silenced
+            # the check for whole sessions instead of filtering the right entries.
+            if not concern.get("is_discovered"):
                 continue
             evidence = cls._evidence_set(concern)
             if evidence and evidence.issubset(mirrored_evidence):

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from app.services.summary_service import build_summary
 from app.constants import ENDPOINT_SUMMARY
+from app.security.internal_api import require_internal_api
+from app.services.summary_service import build_summary
 
 
 def create_summary_router(
@@ -14,15 +16,15 @@ def create_summary_router(
     settings: Any,
     logger: logging.Logger,
     get_memory_store: Callable[..., Any],
-    vertex_client_cls: Any,
+    gemini_client_cls: Any,
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(require_internal_api)])
 
     @router.get(ENDPOINT_SUMMARY)
     async def summary(
         request: Request,
-        sessionId: Optional[str] = None,
-        analysis: Optional[bool] = False,
+        sessionId: str | None = None,
+        analysis: bool | None = False,
         memory_store=Depends(get_memory_store),
     ):
         """Return an aggregated AIMS summary for a session."""
@@ -34,7 +36,7 @@ def create_summary_router(
             settings=settings,
             logger=logger,
             app_state=request.app.state,
-            vertex_client_cls=vertex_client_cls,
+            gemini_client_cls=gemini_client_cls,
         )
 
     return router

@@ -3,7 +3,10 @@
 This repository contains a FastAPI + Chainlit application for simulated
 vaccine-hesitancy conversations and AIMS communication coaching. The backend
 uses Gemini on Vertex AI for patient/parent replies and AIMS classification,
-with deterministic fallbacks and session-level metrics.
+with session-level metrics. The LLM classifier is the only classification path
+that runs in a deployed environment; the deterministic engine in
+`app/aims_engine.py` sits behind `AIMS_HEURISTIC_FALLBACK_ENABLED`, which
+defaults to off.
 
 **TL;DR — Where things are:**
 
@@ -33,15 +36,15 @@ For a new checkout, run the bootstrap script:
 ./scripts/setup_dev.sh
 ```
 
-It creates `.venv`, installs `requirements.txt`, creates `.env` from `.env.example` if needed, creates `.chainlit/`, and enables local session persistence with `MEMORY_PERSIST_PATH=.chainlit/session_memory.json`.
+It creates `.venv`, installs `requirements.txt` and `requirements-dev.txt`, creates `.env` from `.env.example` if needed, creates `.chainlit/`, and enables local session persistence with `MEMORY_PERSIST_PATH=.chainlit/session_memory.json`.
 
 Manual setup, is also fine:
 
-1. Install dependencies (Python 3.11):
+1. Install dependencies (Python 3.13):
    ```bash
    python3 -m venv .venv
    source .venv/bin/activate
-   pip install -r requirements.txt
+   pip install -r requirements.txt -r requirements-dev.txt
    ```
 2. Set up environment variables. `PROJECT_ID` and `REGION` are auto-detected
    if `gcloud` or standard GCP variables are configured. `VERTEX_LOCATION` can
@@ -52,22 +55,21 @@ Manual setup, is also fine:
    export REGION=us-west4
    export VERTEX_LOCATION=global
    export MODEL_ID=gemini-3.6-flash
-   export AIMS_CLASSIFIER_MODEL_ID=gemini-3.5-flash-lite
+   export AIMS_CLASSIFIER_MODEL_ID=gemini-3.6-flash
    export AIMS_CLASSIFIER_THINKING_LEVEL=minimal
    ```
 
-### PyCharm Run Configurations
-The repo tracks one shared PyCharm configuration:
-
-- **AIMSBot (Unified)**: Runs `run_app.py`, which includes the FastAPI backend, the custom SSO landing page, and the Chainlit UI in a single process. This is the recommended local development configuration.
-
-The shared config sets `MEMORY_PERSIST_PATH=.chainlit/session_memory.json` so IDE reruns preserve both backend conversation state and Chainlit thread state. Other `.idea` files remain ignored because they are usually machine-specific.
+### PyCharm
+Create a run configuration for `run_app.py` (FastAPI backend + SSO landing page + Chainlit UI
+in one process — the recommended local development mode) with
+`MEMORY_PERSIST_PATH=.chainlit/session_memory.json` in its environment so IDE reruns preserve
+both backend conversation state and Chainlit thread state.
 
 ### SSO Authentication
 AIMSBot supports SSO via Chainlit's built-in OAuth or a custom FastAPI-based landing page.
 
 **Enforcement:**
-By default, the application now enforces a login screen if it detects any authentication configuration. This ensures the app is always in "private" mode when intended.
+The application enforces a login screen if it detects any authentication configuration. This ensures the app is always in "private" mode when intended.
 
 **Crucial Note on Configuration:**
 For SSO to be detected, you **MUST** provide the `OAUTH_*_CLIENT_ID` environment variables.
@@ -93,9 +95,10 @@ export OAUTH_APPLE_CLIENT_SECRET=your-client-secret
 
 #### Other Providers
 Support is also included for OKTA, Auth0, Cognito, GitLab, Descope, and Keycloak. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`.
+GitHub, Microsoft (Azure AD), Okta, Auth0, and Keycloak are also supported as first-class providers. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`; any other provider exposing the standard variables is picked up generically.
 
 ### Running the App with a Custom Login Page
-If you want a custom SSO login page *before* the Chainlit UI (as requested), use the new FastAPI entry point:
+For a custom SSO login page *before* the Chainlit UI, use the FastAPI entry point:
 
 1. Install additional dependencies: `pip install uvicorn`
 2. Run the integrated app:
@@ -116,11 +119,11 @@ If you want a custom SSO login page *before* the Chainlit UI (as requested), use
 
 **Note on Local Testing:**
 - If you configure an OAuth provider, the app will **only** show the SSO sign-in options. Password login will be disabled to ensure only SSO is used.
-- If no OAuth providers are configured but `CHAINLIT_AUTH_SECRET` is set, the app will fall back to a simple password login (User: `admin` / Password: `admin`) for development convenience.
+- If no OAuth providers are configured but `CHAINLIT_AUTH_SECRET` is set, the app falls back to a simple password login for development convenience. The username is `AUTH_USERNAME` (default `admin`) and the password is `AUTH_PASSWORD`, which has no default — leave it unset and all logins are rejected.
 
 ## Chainlit UI
 
-A lightweight Chainlit chat interface replaces the old static index.html. It forwards messages to the existing POST /chat endpoint.
+A lightweight Chainlit chat interface forwards messages to the POST /chat endpoint.
 
 - Local run:
   ```bash

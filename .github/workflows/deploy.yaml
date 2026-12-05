@@ -118,22 +118,6 @@ jobs:
           echo "workflow_ref=${{ github.workflow_ref }}"
           echo "actor=${{ github.actor }}"
 
-      - name: Dump OIDC claims (debugging)
-        if: github.event_name != 'push' && github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request'
-        run: |
-          set -e
-          command -v jq >/dev/null 2>&1 || { sudo apt-get update -y && sudo apt-get install -y jq; }
-          TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}"
-          # Only append an audience if WORKLOAD_IDP is set; URL-encode the audience value
-          if [[ -n "${WORKLOAD_IDP:-}" ]]; then
-            AUDIENCE="https://iam.googleapis.com/${WORKLOAD_IDP}"
-            AUD_ENC=$(printf '%s' "$AUDIENCE" | jq -sRr @uri)
-            TOKEN_URL="${TOKEN_URL}&audience=${AUD_ENC}"
-          fi
-          ID_TOKEN=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$TOKEN_URL" | jq -r '.value')
-          echo "OIDC header:" && cut -d'.' -f1 <<<"$ID_TOKEN" | base64 -d 2>/dev/null | jq . || true
-          echo "OIDC payload:" && cut -d'.' -f2 <<<"$ID_TOKEN" | base64 -d 2>/dev/null | jq . || true
-
       - name: Authenticate to Google Cloud (WIF)
         if: env.WORKLOAD_IDP != '' && env.WORKLOAD_SA != ''
         uses: google-github-actions/auth@v3
@@ -164,7 +148,7 @@ jobs:
         run: |
           IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$GAR_REPO/$SERVICE_NAME:${GITHUB_SHA}"
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
-          docker build -t "$IMAGE" .
+          docker build --build-arg GIT_SHA="${GITHUB_SHA}" -t "$IMAGE" .
           docker push "$IMAGE"
 
       - name: Deploy to Cloud Run
@@ -175,7 +159,7 @@ jobs:
             --region "$REGION" \
             --allow-unauthenticated \
             --service-account "cr-vertex-runtime@${PROJECT_ID}.iam.gserviceaccount.com" \
-            --set-env-vars "APP_ENV=${APP_ENV},PROJECT_ID=${PROJECT_ID},REGION=${REGION},VERTEX_LOCATION=${VERTEX_LOCATION:-global},MODEL_ID=${MODEL_ID:-gemini-3.6-flash},AIMS_CLASSIFIER_MODEL_ID=${AIMS_CLASSIFIER_MODEL_ID:-gemini-3.5-flash-lite},AIMS_CLASSIFIER_THINKING_LEVEL=${AIMS_CLASSIFIER_THINKING_LEVEL:-minimal},TEMPERATURE=${TEMPERATURE:-0.2},MAX_TOKENS=${MAX_TOKENS:-768},HOST=${HOST:-0.0.0.0},AIMS_COACHING_ENABLED=true,AIMS_COACHING_DEFAULT=true,MEMORY_BACKEND=${MEMORY_BACKEND:-memory},MEMORY_TTL_SECONDS=${MEMORY_TTL_SECONDS:-1296000},REDIS_URL=${REDIS_URL:-},REDIS_HOST=${REDIS_HOST:-},REDIS_PORT=${REDIS_PORT:-6379},CHAINLIT_URL=${CHAINLIT_URL:-},CHAINLIT_AUTH_SECRET=${CHAINLIT_AUTH_SECRET:-},OAUTH_GOOGLE_CLIENT_ID=${OAUTH_GOOGLE_CLIENT_ID:-},OAUTH_GOOGLE_CLIENT_SECRET=${OAUTH_GOOGLE_CLIENT_SECRET:-},VALIDATE_MODEL_ON_STARTUP=false,SESSIONS_BUCKET_NAME=${{ vars.SESSIONS_BUCKET_NAME || 'aimsbot-chat-sessions' }},REPORTS_BUCKET_NAME=${{ vars.REPORTS_BUCKET_NAME || 'aimsbot-bug-reports' }}" \
+            --set-env-vars "APP_ENV=${APP_ENV},PROJECT_ID=${PROJECT_ID},REGION=${REGION},VERTEX_LOCATION=${VERTEX_LOCATION:-global},MODEL_ID=${MODEL_ID:-gemini-3.6-flash},AIMS_CLASSIFIER_MODEL_ID=${AIMS_CLASSIFIER_MODEL_ID:-gemini-3.6-flash},AIMS_CLASSIFIER_THINKING_LEVEL=${AIMS_CLASSIFIER_THINKING_LEVEL:-},TEMPERATURE=${TEMPERATURE:-0.2},MAX_TOKENS=${MAX_TOKENS:-768},HOST=${HOST:-0.0.0.0},AIMS_COACHING_ENABLED=true,AIMS_COACHING_DEFAULT=true,MEMORY_BACKEND=${MEMORY_BACKEND:-memory},MEMORY_TTL_SECONDS=${MEMORY_TTL_SECONDS:-1296000},REDIS_URL=${REDIS_URL:-},REDIS_HOST=${REDIS_HOST:-},REDIS_PORT=${REDIS_PORT:-6379},CHAINLIT_URL=${CHAINLIT_URL:-},CHAINLIT_AUTH_SECRET=${CHAINLIT_AUTH_SECRET:-},OAUTH_GOOGLE_CLIENT_ID=${OAUTH_GOOGLE_CLIENT_ID:-},OAUTH_GOOGLE_CLIENT_SECRET=${OAUTH_GOOGLE_CLIENT_SECRET:-},VALIDATE_MODEL_ON_STARTUP=false,SESSIONS_BUCKET_NAME=${{ vars.SESSIONS_BUCKET_NAME || 'aimsbot-chat-sessions' }},REPORTS_BUCKET_NAME=${{ vars.REPORTS_BUCKET_NAME || 'aimsbot-bug-reports' }}" \
             ${VPC_CONNECTOR:+--vpc-connector="$VPC_CONNECTOR" --vpc-egress=private-ranges-only} \
             --memory=512Mi --cpu=1 --concurrency=20 --max-instances=2 --min-instances=1 --timeout=3600 \
             --cpu-throttling \

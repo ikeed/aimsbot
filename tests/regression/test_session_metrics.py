@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 import app.main as m
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -69,8 +70,8 @@ class GWStub2:
 
 def test_session_metrics_counts_and_snapshot(monkeypatch):
     # Patch gateway and basic settings
-    monkeypatch.setattr("app.services.vertex_gateway.VertexGateway", GWStub2)
-    monkeypatch.setattr(m, "VertexClient", GWStub2)
+    monkeypatch.setattr("app.services.gemini_gateway.GeminiGateway", GWStub2)
+    monkeypatch.setattr(m, "GeminiClient", GWStub2)
     monkeypatch.setattr(settings, "AIMS_COACHING_ENABLED", True, raising=False)
     monkeypatch.setattr(m, "MEMORY_ENABLED", True, raising=False)
     monkeypatch.setattr(settings, "PROJECT_ID", "p", raising=False)
@@ -79,7 +80,7 @@ def test_session_metrics_counts_and_snapshot(monkeypatch):
     
     # AIMS mapping mock is now handled globally by conftest.py
 
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
 
     # Turn 1: Announce; have parent mention a vaccine concern to seed state
     GWStub2.classify_payload = {"step": "Announce", "score": 2, "reasons": ["llm"], "tips": []}

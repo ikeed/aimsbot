@@ -1,5 +1,7 @@
 fastapi~=0.136.3
 uvicorn[standard]~=0.49.0
+# Imported directly by app/middleware.py; version range is constrained by fastapi.
+starlette
 google-genai>=2.8.0
 google-cloud-storage~=3.11.0
 google-cloud-aiplatform
@@ -7,19 +9,11 @@ protobuf
 pydantic-settings>=2.14.1
 pydantic>=2.13.4
 chainlit>=2.11.1
+# Chainlit's LiteralAI/Traceloop dependency still imports LogExporter from the
+# legacy OpenTelemetry SDK module, where it is unavailable starting in 1.46.
+opentelemetry-sdk<1.46.0
 httpx>=0.28.1
 PyJWT>=2.13.0
 python-dotenv>=1.2.2
 redis>=8.0.0
 jsonschema>=4.26.0
-types-jsonschema>=4.26.0.20260518
-
-# Dev / test (install with: pip install ".[dev]")
-pytest>=9.0.3
-pytest-cov>=7.1.0
-pytest-asyncio>=1.4.0
-respx>=0.23.1
-
-contextvars
-starlette
-booktype

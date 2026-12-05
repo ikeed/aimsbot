@@ -14,14 +14,21 @@ Design goals:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Optional, Tuple
+from typing import Any
 
-from app.chat_roles import ROLE_USER, ROLE_ASSISTANT
+from app.chat_roles import ROLE_ASSISTANT, ROLE_USER
 
 logger = logging.getLogger(__name__)
+
+# Single-flight guard for prune_expired. It runs in a worker thread now rather than on the
+# event loop, so two overlapping requests could otherwise prune concurrently and race each
+# other's read-modify-write of the GCS persona index. Module-level because SessionService
+# is constructed per request.
+_PRUNE_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -49,7 +56,7 @@ class SessionService:
         self.memory_ttl_seconds = int(memory_ttl_seconds)
 
     # -------- Session ID handling --------
-    def ensure_session(self, request, body_session_id: Optional[str], user_info: Optional[dict] = None) -> Tuple[str, bool]:
+    def ensure_session(self, request, body_session_id: str | None, user_info: dict | None = None) -> tuple[str, bool]:
         """Resolve or create a session id.
         Order: body.sessionId -> cookie -> generate new.
         Returns (session_id, set_cookie_flag).
@@ -90,7 +97,7 @@ class SessionService:
             return {}
         return self._store.get(session_id) or {}
 
-    def update_persona_scene(self, session_id: str, character: Optional[str], scene: Optional[str]) -> dict:
+    def update_persona_scene(self, session_id: str, character: str | None, scene: str | None) -> dict:
         if not (self.memory_enabled and session_id):
             return {}
         now = time.time()
@@ -131,56 +138,79 @@ class SessionService:
         kept.reverse()
         return kept
 
-    # TTL prune (invoked occasionally by API layer)
+    # TTL prune. Queued onto the request's BackgroundTasks by ChatOrchestrator and run in
+    # Starlette's worker threadpool after the response has been sent.
     def prune_expired(self) -> None:
         if not self.memory_enabled:
+            return
+        if not _PRUNE_LOCK.acquire(blocking=False):
+            logger.debug("prune_expired already running; skipping this turn")
             return
         try:
             from app.services.storage_service import storage_service
             now = time.time()
-            expired = [
-                sid
-                for sid, v in self._store.items()
-                if isinstance(v, dict)
-                and ("history" in v or "full_history" in v)
-                and (now - v.get("updated", now)) > self.memory_ttl_seconds
-            ]
-            for sid in expired:
-                mem = self._store.get(sid)
-                if mem:
-                    # Archive to GCS before popping from store
-                    user_info = mem.get("user_info")
-                    user_id = user_info.get("identifier") if user_info else "anonymous"
-                    
-                    # Only archive if it hasn't been explicitly exported yet (best-effort flag)
-                    # We can use a flag in the session data to avoid double-archiving if desired,
-                    # but GCS overwrite is also fine.
-                    archive_data = {
-                        **mem,
-                        "session_id": sid,
-                        "user_id": user_id,
-                        "exported_via": "prune_expired",
-                        "pruned_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
-                    }
-                    # This is the one place a session's final state gets decided:
-                    # it went stale without ever reaching game_over or a report,
-                    # so it's genuinely abandoned rather than still in progress.
-                    if not archive_data.get("game_over") and "error_report" not in archive_data:
-                        archive_data["exit_context"] = "abandoned"
-                    try:
-                        # Note: prune_expired is usually called in the background or between requests,
-                        # so we call upload_session directly (blocking this minor loop, not the user).
-                        # finalize_persona_index=True: prune_expired is the single point that
-                        # settles a session's outcome (completed, abandoned, or reported), so
-                        # this is where the "open" persona-index row gets its final outcome.
-                        storage_service.upload_session(sid, user_id, archive_data, finalize_persona_index=True)
-                    except Exception as e:
-                        logger.debug("Failed to archive session %s during prune: %s", sid, e)
-                        
-                self._store.pop(sid, None)
+            cutoff = now - self.memory_ttl_seconds
+            expired = []
+            for sid, value in self._store.items():
+                if not isinstance(value, dict) or not (
+                    "history" in value or "full_history" in value
+                ):
+                    continue
+                updated = value.get("updated")
+                if isinstance(updated, (int, float)) and updated < cutoff:
+                    expired.append((sid, updated))
+            for sid, expected_updated in expired:
+                mem = self._pop_if_still_expired(
+                    sid, expected_updated=expected_updated, cutoff=cutoff
+                )
+                if not mem:
+                    continue
+
+                user_info = mem.get("user_info")
+                user_id = user_info.get("identifier") if user_info else "anonymous"
+                archive_data = {
+                    **mem,
+                    "session_id": sid,
+                    "user_id": user_id,
+                    "exported_via": "prune_expired",
+                    "pruned_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
+                }
+                if not archive_data.get("game_over") and "error_report" not in archive_data:
+                    archive_data["exit_context"] = "abandoned"
+                try:
+                    # The atomic compare-and-delete claims only a session whose timestamp
+                    # is still expired; archive that exact removed snapshot afterwards.
+                    storage_service.upload_session(
+                        sid, user_id, archive_data, finalize_persona_index=True
+                    )
+                except Exception as e:
+                    logger.debug("Failed to archive session %s during prune: %s", sid, e)
         except Exception as e:
             # best-effort only
             logger.debug("Error during prune_expired: %s", e)
+        finally:
+            _PRUNE_LOCK.release()
+
+    def _pop_if_still_expired(
+        self, session_id: str, *, expected_updated: float, cutoff: float
+    ) -> dict[str, Any] | None:
+        compare_and_pop = getattr(self._store, "pop_if_expired", None)
+        if callable(compare_and_pop):
+            return compare_and_pop(
+                session_id, expected_updated=expected_updated, cutoff=cutoff
+            )
+
+        # Test doubles and plain dict stores do not provide a cross-thread atomic
+        # operation; keep their behavior guarded by a final freshness check.
+        current = self._store.get(session_id)
+        if (
+            not isinstance(current, dict)
+            or current.get("updated") != expected_updated
+            or not isinstance(expected_updated, (int, float))
+            or expected_updated >= cutoff
+        ):
+            return None
+        return self._store.pop(session_id, None)
 
     # -------- HTTP cookie helper --------
     def apply_cookie(self, response, session_id: str) -> None:

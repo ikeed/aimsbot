@@ -82,13 +82,13 @@ def test_endgame_fallback_secure_names_the_specific_concern_when_only_one_miss()
             "Secure": 2.9,
         },
         "secureBeforeMirrorCount": 1,
-        "secureBeforeMirrorTopicHint": " about side-effect concerns",
+        "secureBeforeMirrorTopicHint": " about side effects",
     }
 
     bullets = build_endgame_bullets_fallback(session_obj)
     secure = next(b for b in bullets if b.startswith("**Secure "))
 
-    assert "the concern about side-effect concerns" in secure
+    assert "the concern about side effects" in secure
     assert "1 time this session" not in secure
 
 
@@ -249,6 +249,41 @@ def test_sanitize_endgame_bullets_handles_empty_quotes_duplicates_and_cap():
     assert cleaned.count("Keep this") == 1
     assert len(cleaned) == 8
     assert not any("patient" in item for item in cleaned)
+
+
+def test_sanitize_endgame_bullets_drops_truncated_json_openers():
+    """Found in production: a Final Summary rendered a bullet reading `{"patient`.
+
+    The previous filters enumerated orderings (`patient{`, `"patient{`) and
+    relied on a complete `":` key-value pair, so a summary response truncated
+    mid-key had no `":` yet and passed every check. No legitimate coaching
+    bullet starts with a JSON structural character.
+    """
+    leaked = ['{"patient', '{"patient_reply": "x', '{"a', '[{"x', '["y']
+    assert sanitize_endgame_bullets(leaked) == []
+
+    kept = [
+        "Announce 100% - clear, non-pressuring recommendation.",
+        "Example: ask an open question before reassuring.",
+        "Secure 50% - you explained before mirroring the concern.",
+    ]
+    assert sanitize_endgame_bullets(kept) == kept
+
+
+def test_sanitize_endgame_bullets_drops_json_preamble_line():
+    # Real staging leak: "Here is the JSON requested:" rendered as a visible
+    # Final Summary bullet when the structured JSON parse failed and this
+    # line-split fallback ran without filtering it.
+    raw = [
+        "Good rapport overall.",
+        "Here is the JSON requested:",
+        "Here's the JSON requested:",
+        "Keep this one.",
+    ]
+
+    cleaned = sanitize_endgame_bullets(raw)
+
+    assert cleaned == ["Good rapport overall.", "Keep this one."]
 
 
 def test_endgame_title_score_tiers_and_deferred_fallback():
