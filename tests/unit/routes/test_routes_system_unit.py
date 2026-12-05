@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.routes.system import create_system_router
+from app.security.internal_api import internal_api_headers
 
 
 def _settings(**overrides):
@@ -65,7 +66,7 @@ def _client(*, settings=None, store=None, model_check=None, logger=None):
             get_request_id=lambda request: request.headers.get("x-request-id"),
         )
     )
-    return TestClient(app), memory_store
+    return TestClient(app, headers=internal_api_headers()), memory_store
 
 
 def test_history_filters_malformed_working_history_items():
@@ -113,6 +114,25 @@ def test_history_surfaces_game_over_so_resume_can_lock_the_composer():
     response = client.get("/history", params={"sessionId": "sid"})
 
     assert response.json()["gameOver"] is True
+
+
+def test_history_is_not_visible_to_a_different_authenticated_user():
+    client, _ = _client(
+        store={
+            "sid": {
+                "history": [{"role": "user", "content": "private"}],
+                "user_info": {"identifier": "owner@example.com"},
+            }
+        }
+    )
+
+    response = client.get(
+        "/history",
+        params={"sessionId": "sid"},
+        headers=internal_api_headers({"identifier": "other@example.com"}),
+    )
+
+    assert response.status_code == 404
 
 
 def test_history_full_and_disabled_memory_paths():

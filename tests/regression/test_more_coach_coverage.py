@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 import app.main as m
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -89,7 +90,7 @@ def setup_env(monkeypatch):
 
 def test_secure_before_mirror_adds_reason_tip_and_caps_score(monkeypatch):
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "secure-pre-mirror"
     # Seed state with an unmirrored concern
     m.MEMORY_STORE[sess] = {
@@ -119,7 +120,7 @@ def test_secure_before_mirror_adds_reason_tip_and_caps_score(monkeypatch):
 
 def test_topic_mirroring_and_securing_state_updates(monkeypatch):
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "topic-flow"
     # Turn 1: Parent expresses a concern in reply to seed state
     GWStub.classify_payload = {"step": "Announce", "score": 2, "reasons": ["llm"], "tips": []}
@@ -180,7 +181,7 @@ def test_zia_style_required_and_safe_reply_seeds_distinct_concerns_auto_resolved
     still applies to persona-checklist concerns (see
     test_aims_state_service.py's secure-before-mirror coverage)."""
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "zia-required-safe"
     m.MEMORY_STORE[sess] = {
         "history": [
@@ -236,7 +237,7 @@ def test_zia_style_required_and_safe_reply_seeds_distinct_concerns_auto_resolved
 
 def test_running_average_populated(monkeypatch):
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "avg-sess"
     # Two turns for Secure with different scores
     GWStub.classify_payload = {"step": "Secure", "score": 1, "reasons": ["llm"], "tips": []}

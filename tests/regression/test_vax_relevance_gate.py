@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from unittest.mock import patch
 
 from app.main import app
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -101,7 +102,7 @@ class FakeGeminiAimsJSON:
         return json.dumps({"patient_reply": "Okay, thanks for explaining."})
 
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 @pytest.fixture(autouse=True)

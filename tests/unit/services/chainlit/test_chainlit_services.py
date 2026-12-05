@@ -18,6 +18,7 @@ from app.constants import (
 )
 from app.message_catalog import message_list
 from app.services.chainlit.backend_client import BackendClient
+from app.security.internal_api import INTERNAL_API_HEADER, internal_api_headers
 from app.services.chainlit.session_manager import SessionManager
 from app.services.chainlit.ui_handler import UIHandler
 
@@ -485,6 +486,7 @@ async def test_backend_client_send_chat_message_posts_expected_payload(respx_moc
     assert result == {"reply": "hello"}
     request = route.calls.last.request
     assert request.headers["Content-Type"] == "application/json"
+    assert request.headers[INTERNAL_API_HEADER] == internal_api_headers()[INTERNAL_API_HEADER]
     assert json.loads(request.content) == {
         "message": "Hi",
         "sessionId": "sid",

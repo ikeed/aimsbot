@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 import app.main as m
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -79,7 +80,7 @@ def test_session_metrics_counts_and_snapshot(monkeypatch):
     
     # AIMS mapping mock is now handled globally by conftest.py
 
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
 
     # Turn 1: Announce; have parent mention a vaccine concern to seed state
     GWStub2.classify_payload = {"step": "Announce", "score": 2, "reasons": ["llm"], "tips": []}

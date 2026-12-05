@@ -6,8 +6,9 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.main import app
 from app.gemini_client import GeminiError
+from app.security.internal_api import internal_api_headers
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 class FakeGeminiInvalidJSON:

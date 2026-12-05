@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security.internal_api import internal_api_headers
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 def test_healthz():

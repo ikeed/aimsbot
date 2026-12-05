@@ -4,6 +4,21 @@ This document describes the FastAPI endpoints exposed by AIMSBot. See the root
 README for run instructions and Swagger UI at `/docs` when the API-only backend
 is running.
 
+## Access control
+
+The chat, session, history, summary, configuration, diagnostics, and model
+endpoints are private machine-to-machine endpoints, not a public user API. The
+Chainlit server attaches an internal token to its backend requests; users should
+sign in through the Chainlit UI and must not receive that token. `/healthz`
+remains public for Cloud Run probes.
+
+The unified `run_app.py` process generates a private token automatically when
+`AIMSBOT_INTERNAL_API_TOKEN` is not set. When running Chainlit and the API as
+separate processes, configure the same strong, randomly generated value for
+`AIMSBOT_INTERNAL_API_TOKEN` in both environments. Trusted service clients must
+send it in the `X-Aimsbot-Internal-Token` header. The history endpoint also checks
+that the Chainlit user's identity matches the session owner.
+
 Local base URLs:
 
 - API-only backend: `http://localhost:8080`

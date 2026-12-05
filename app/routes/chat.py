@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from app.constants import ENDPOINT_CHAT, ENDPOINT_REPORT
 from app.message_catalog import message
 from app.models import ChatRequest, ReportRequest
+from app.security.internal_api import require_internal_api
 
 
 def create_chat_router(
@@ -15,7 +16,7 @@ def create_chat_router(
     settings: Any,
     get_chat_orchestrator: Callable[..., Any],
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(require_internal_api)])
 
     @router.post(ENDPOINT_CHAT)
     async def chat(

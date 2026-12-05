@@ -2,6 +2,7 @@ from app.config import settings
 import json
 from fastapi.testclient import TestClient
 import app.main as m
+from app.security.internal_api import internal_api_headers
 
 
 class GWStub:
@@ -63,7 +64,7 @@ def setup_env(monkeypatch):
 
 def test_non_vax_gating_sets_null_step(monkeypatch):
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     # LLM classifies to Announce, but message is not vaccine-related; expect step None
     GWStub.classify_payload = {"step": "Announce", "score": 2, "reasons": ["llm"], "tips": []}
     GWStub.reply_json_payload = {"patient_reply": "ok"}
@@ -76,7 +77,7 @@ def test_non_vax_gating_sets_null_step(monkeypatch):
 def test_tip_suppression_when_all_concerns_mirrored(monkeypatch):
     setup_env(monkeypatch)
     monkeypatch.setattr(settings, "AIMS_HEURISTIC_FALLBACK_ENABLED", True)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "tip-sess"
     # Preload state: no unmirrored concerns remain
     m.MEMORY_STORE[sess] = {
@@ -102,7 +103,7 @@ def test_tip_suppression_when_all_concerns_mirrored(monkeypatch):
 
 def test_announce_after_inquiry_gets_reason_and_score_capped(monkeypatch):
     setup_env(monkeypatch)
-    c = TestClient(m.app)
+    c = TestClient(m.app, headers=internal_api_headers())
     sess = "ann-after-inq"
     m.MEMORY_STORE[sess] = {
         "history": [{"role": "assistant", "content": "I'm worried about side effects of vaccines"}],

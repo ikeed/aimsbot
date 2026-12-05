@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import app.main as m
 from app.config import settings
+from app.security.internal_api import internal_api_headers
 
 
 class GWStub:
@@ -108,7 +109,7 @@ def reset_gw(monkeypatch):
 
 
 def client():
-    return TestClient(m.app)
+    return TestClient(m.app, headers=internal_api_headers())
 
 
 def test_classifier_post_processing_inquire_to_secure_and_tip_trim_and_score_norm(monkeypatch):

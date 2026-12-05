@@ -129,6 +129,7 @@ class Settings(BaseSettings):
     CHAINLIT_COACH_DEFAULT: bool | None = None
     BACKEND_URL: str | None = None
     CHAINLIT_HTTP_TIMEOUT: float = 15.0
+    AIMSBOT_INTERNAL_API_TOKEN: str | None = None
     ENABLE_PASSWORD_AUTH: bool = False
 
     # Session and Persona overrides

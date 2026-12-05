@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.main import app
+from app.security.internal_api import internal_api_headers
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -38,7 +39,7 @@ class FakeGeminiInvalidJSON:
         return "not-json"
 
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 @pytest.fixture(autouse=True)

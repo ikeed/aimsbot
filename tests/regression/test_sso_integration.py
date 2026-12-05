@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.main import app as fastapi_app
+from app.security.internal_api import internal_api_headers
 
 
 def test_chat_with_user_info(monkeypatch):
@@ -33,7 +34,7 @@ def test_chat_with_user_info(monkeypatch):
     root_logger.addHandler(mock_handler)
     root_logger.setLevel(logging.INFO)
     
-    client = TestClient(fastapi_app)
+    client = TestClient(fastapi_app, headers=internal_api_headers())
     
     user_info = {"identifier": "test@example.com", "metadata": {"name": "Test User"}}
     payload = {

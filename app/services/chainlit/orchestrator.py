@@ -186,7 +186,9 @@ class ChainlitOrchestrator:
                     )
 
                 # Always refresh history from backend source of truth
-                history_state = await self.backend.fetch_history_with_state(session_id)
+                history_state = await self.backend.fetch_history_with_state(
+                    session_id, user_info=self._get_user_info()
+                )
                 self.session.history = history_state.get("history") or []
                 if history_state.get("gameOver"):
                     self.session.session_ended = True
@@ -251,7 +253,9 @@ class ChainlitOrchestrator:
         await self._bind_thread(session_id)
 
         # Fetch history & recover persona
-        history = await self.backend.fetch_history(session_id)
+        history = await self.backend.fetch_history(
+            session_id, user_info=self._get_user_info()
+        )
         persona_id = self._recover_persona_from_history(history)
 
         # Init session

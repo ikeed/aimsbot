@@ -2,8 +2,9 @@ from fastapi.testclient import TestClient
 
 import app.main as m
 from app.main import app
+from app.security.internal_api import internal_api_headers
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 def test_summary_no_session_returns_base(monkeypatch):

@@ -14,6 +14,7 @@ from app.constants import (
     ENDPOINT_SESSION,
     PATH_CHAT,
 )
+from app.security.internal_api import internal_api_headers
 
 logger = logging.getLogger(__name__)
 
@@ -35,14 +36,17 @@ class BackendClient:
 
         return url[:-5] if url.endswith(PATH_CHAT) else url
 
-    async def fetch_history_with_state(self, session_id: str) -> dict[str, Any]:
+    async def fetch_history_with_state(
+        self, session_id: str, user_info: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Like fetch_history, but also returns gameOver so callers that need to
         know whether a resumed session already ended don't need a second call."""
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 r = await client.get(
                     f"{self.base_url}{ENDPOINT_HISTORY}",
-                    params={"sessionId": session_id}
+                    params={"sessionId": session_id},
+                    headers=internal_api_headers(user_info),
                 )
                 if r.status_code == 200 and r.headers.get("content-type", "").startswith("application/json"):
                     data = r.json() or {}
@@ -57,8 +61,10 @@ class BackendClient:
             pass
         return {"history": [], "gameOver": False}
 
-    async def fetch_history(self, session_id: str) -> list[dict[str, Any]]:
-        state = await self.fetch_history_with_state(session_id)
+    async def fetch_history(
+        self, session_id: str, user_info: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        state = await self.fetch_history_with_state(session_id, user_info=user_info)
         return state.get("history") or []
 
     async def initialize_session(
@@ -90,6 +96,7 @@ class BackendClient:
             resp = await client.post(
                 f"{self.base_url}{ENDPOINT_SESSION}",
                 json=payload,
+                headers=internal_api_headers(user_info),
             )
             resp.raise_for_status()
             return resp.json()
@@ -117,7 +124,10 @@ class BackendClient:
             resp = await client.post(
                 f"{self.base_url}{PATH_CHAT}",
                 json=payload,
-                headers={"Content-Type": "application/json"}
+                headers={
+                    **internal_api_headers(user_info),
+                    "Content-Type": "application/json",
+                },
             )
             resp.raise_for_status()
             return resp.json()
@@ -129,7 +139,11 @@ class BackendClient:
                 "reason": reason,
                 "userInfo": user_info
             }
-            resp = await client.post(f"{self.base_url}{ENDPOINT_REPORT}", json=payload)
+            resp = await client.post(
+                f"{self.base_url}{ENDPOINT_REPORT}",
+                json=payload,
+                headers=internal_api_headers(user_info),
+            )
             resp.raise_for_status()
 
     async def deregister_session(self, session_id: str, connection_id: str) -> None:
@@ -140,6 +154,7 @@ class BackendClient:
                     "sessionId": session_id,
                     "connectionId": connection_id,
                 },
+                headers=internal_api_headers(),
             )
 
     async def check_health(self) -> bool:
@@ -156,12 +171,17 @@ class BackendClient:
 
     async def get_config(self) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.get(f"{self.base_url}{ENDPOINT_CONFIG}")
+            resp = await client.get(
+                f"{self.base_url}{ENDPOINT_CONFIG}", headers=internal_api_headers()
+            )
             resp.raise_for_status()
             return resp.json()
 
     async def check_model(self) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.get(f"{self.base_url}{ENDPOINT_MODELCHECK}")
+            resp = await client.get(
+                f"{self.base_url}{ENDPOINT_MODELCHECK}",
+                headers=internal_api_headers(),
+            )
             resp.raise_for_status()
             return resp.json()

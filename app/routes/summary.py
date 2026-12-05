@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from app.constants import ENDPOINT_SUMMARY
+from app.security.internal_api import require_internal_api
 from app.services.summary_service import build_summary
 
 
@@ -17,7 +18,7 @@ def create_summary_router(
     get_memory_store: Callable[..., Any],
     gemini_client_cls: Any,
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(require_internal_api)])
 
     @router.get(ENDPOINT_SUMMARY)
     async def summary(

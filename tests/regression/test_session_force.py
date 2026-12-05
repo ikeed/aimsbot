@@ -3,8 +3,9 @@ import time
 from fastapi.testclient import TestClient
 
 from app.main import app, MEMORY_STORE
+from app.security.internal_api import internal_api_headers
 
-client = TestClient(app)
+client = TestClient(app, headers=internal_api_headers())
 
 
 def test_init_session_new_connection_takes_over_without_force():
