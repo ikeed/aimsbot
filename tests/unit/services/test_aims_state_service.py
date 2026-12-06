@@ -1243,7 +1243,7 @@ def test_structured_feedback_secure_before_mirror_escalates_on_repeat():
 
     assert (
         _feedback_item(payload, "secure_before_mirror")["text"]
-        == "You're still educating without mirroring - the concern about trust or evidence concerns "
+        == "You're still educating without mirroring - the concern about trust in the source or the information "
         "hasn't been mirrored yet"
     )
     assert state["recent_coaching"] == [
@@ -1282,7 +1282,7 @@ def test_structured_feedback_secure_before_mirror_escalates_to_pattern_level():
 
     assert (
         _feedback_item(payload, "secure_before_mirror")["text"]
-        == "You've had 3 Secure turns without mirroring about trust or evidence concerns - "
+        == "You've had 3 Secure turns without mirroring the concern about trust in the source or the information - "
         "try pausing to mirror before more education"
     )
 
