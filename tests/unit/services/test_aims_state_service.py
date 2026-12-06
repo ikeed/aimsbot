@@ -71,6 +71,43 @@ def test_seed_parent_concerns_returns_empty_list_without_persona_data():
     assert AimsStateService._seed_parent_concerns({"persona": {}}) == []
 
 
+def test_update_uses_person_topic_when_classifier_omits_person_events():
+    mem = _persona_mem(
+        [{"topic": "requirements", "desc": "Wants to know whether vaccines are required."}]
+    )
+
+    _service().update(
+        mem,
+        {"step": STEP_INQUIRE, "steps": [STEP_INQUIRE], "score": 3},
+        "What questions do you have about the vaccines?",
+        "Are these vaccines required for school?",
+        llm_topic="requirements",
+    )
+
+    state = mem[KEY_AIMS_STATE]
+    assert state["parent_concerns"][0]["is_discovered"] is True
+    assert state["is_undiscovered_concerns"] is False
+
+
+def test_update_respects_explicit_no_active_concern_event_over_person_topic():
+    mem = _persona_mem(
+        [{"topic": "requirements", "desc": "Wants to know whether vaccines are required."}]
+    )
+
+    _service().update(
+        mem,
+        {"step": STEP_INQUIRE, "steps": [STEP_INQUIRE], "score": 3},
+        "What questions do you have about the vaccines?",
+        "I understand the schedule now.",
+        llm_topic="requirements",
+        person_events=[{"event_type": "no_active_concern"}],
+    )
+
+    state = mem[KEY_AIMS_STATE]
+    assert state["parent_concerns"][0]["is_discovered"] is False
+    assert state["is_undiscovered_concerns"] is True
+
+
 def test_recompute_undiscovered_concerns_true_when_any_checklist_entry_undiscovered():
     state = {
         "parent_concerns": [

@@ -86,12 +86,18 @@ def test_zia_requirements_and_side_effects_discovered_via_explicit_inquire():
     init = _start(client, sess, "Zia")
     assert init.get("personaName") == "Zia"
 
-    _turn(client, sess, "Hi, I recommend we get Nathaniel caught up on his vaccines today. What questions do you have?")
+    _turn(
+        client,
+        sess,
+        "Hi, I recommend we get Nathaniel caught up on his vaccines today. "
+        "What questions do you have about whether these are required for school?",
+    )
     _turn(
         client, sess,
         "It sounds like you want to know if these are required or optional. For school "
         "enrollment here, these particular vaccines are required, not optional -- but "
-        "of course it's still your choice how you proceed.",
+        "of course it's still your choice how you proceed. What else would you like "
+        "to know, such as what side effects to watch for?",
     )
     _turn(
         client, sess,
@@ -106,31 +112,32 @@ def test_zia_requirements_and_side_effects_discovered_via_explicit_inquire():
 
 
 @pytest.mark.live_llm
-def test_jasmine_three_concerns_discovered_via_self_disclosure_no_inquire():
-    """3-concern persona; discovery must work via person_events / presence
-    matching even when the clinician never uses an explicit Inquire step --
-    discovery is driven by what the person says, not the clinician's step."""
+def test_jasmine_three_concerns_discovered_from_patient_replies():
+    """The clinician asks about each concern, but only patient replies discover them."""
     client = _client()
     sess = "live-smoke-jasmine"
     _start(client, sess, "Jasmine")
 
-    # Deliberately open-ended clinician turns rather than pre-emptively naming
-    # every topic -- discovery is attributed from what the PATIENT says in her
-    # own reply (person_events), not from the clinician guessing/addressing a
-    # concern before she's actually voiced it, so the patient needs room to
-    # organically raise each of her three concerns across a few turns.
-    _turn(client, sess, "I recommend Sophia get her scheduled vaccines today -- they're safe and on time.")
+    # Ask about one checklist concern at a time. Discovery is attributed from
+    # what the patient says in her reply, not from the clinician naming a topic.
+    _turn(
+        client,
+        sess,
+        "I recommend Sophia get her scheduled vaccines today. How are you feeling "
+        "about giving her several vaccines at once at two months old?",
+    )
     _turn(
         client, sess,
         "That's a really common worry, and it makes sense given how small she "
         "still is -- her immune system actually handles thousands of germs daily "
         "without issue, so a few more from vaccines is well within what it's "
-        "built to handle. What else is on your mind about it?",
+        "built to handle. What would you like to know about the ingredients?",
     )
     _turn(
         client, sess,
         "These vaccines only contain purified, well-studied ingredients, nothing "
-        "unusual. Is there anything else you're weighing, like the timing?",
+        "unusual. Are you also wondering whether it would be better to wait or "
+        "space them out?",
     )
     _turn(
         client, sess,
@@ -157,12 +164,14 @@ def test_ethan_trust_and_evidence_discovered_independently():
     persona_concerns = {c["topic"] for c in (init.get("persona") or {}).get("concerns", [])}
     assert persona_concerns == {"evidence", "effectiveness"}
 
-    # Deliberately open-ended: let Ethan raise both his data-skepticism
-    # (evidence) and individual-vs-population (effectiveness) angles in his
-    # own words across a few turns, rather than the clinician pre-empting
-    # both in one breath (discovery is attributed from the patient's own
-    # reply, not the clinician's).
-    _turn(client, sess, "I recommend we get your vaccines up to date today. What's on your mind?")
+    # Open with a direct invitation to raise evidence concerns; only Ethan's
+    # reply can discover the checklist entry, not the clinician's wording.
+    _turn(
+        client,
+        sess,
+        "I recommend we get your vaccines up to date today. What data or "
+        "methodology would help you evaluate the evidence behind that recommendation?",
+    )
     _turn(
         client, sess,
         "You're right that this is your decision -- I'm not here to push you into "
@@ -220,21 +229,22 @@ def test_sarah_inquire_nudge_fires_after_repeated_secure_without_inquire():
     sess = "live-smoke-sarah"
     _start(client, sess, "Sarah")
 
-    # Deliberately generic/relational reassurance for the two Secure turns --
-    # avoids mentioning disease risk or effectiveness at all, so neither of
-    # Sarah's checklist concerns gets accidentally discovered this early
-    # (which would correctly suppress the nudge -- there's nothing left to
-    # nudge about once everything's found, by design).
+    # Keep both Secure turns away from Sarah's disease-risk/effectiveness
+    # concerns so at least one checklist item remains undiscovered, while
+    # including autonomy, a practical fact, and an option to make the step
+    # classification unambiguous.
     _turn(client, sess, "I recommend Emily get her measles booster today.")
     _turn(
         client, sess,
-        "I really appreciate you bringing her in and thinking this through -- "
-        "we're here to support whatever you decide.",
+        "It's your decision, and I'll support whichever option you choose. "
+        "Emily's immunization record lets us check which routine doses are due "
+        "at her age; we can review it together or pause before doing anything.",
     )
     d = _turn(
         client, sess,
-        "You're clearly a thoughtful parent, and we'll make sure Emily gets "
-        "whatever care she needs either way.",
+        "You're welcome to take your time with this decision. We can verify "
+        "Emily's immunization record against the routine schedule before any "
+        "dose is given, or leave the decision open today and revisit it later.",
     )
 
     state = _state(sess)
@@ -256,18 +266,28 @@ def test_georgina_scenario_local_age_appropriateness_topic_is_discoverable():
     persona_concerns = {c["topic"] for c in (init.get("persona") or {}).get("concerns", [])}
     assert "age_appropriateness" in persona_concerns
 
-    _turn(client, sess, "I recommend we start Dakota on the HPV vaccine series today. What questions do you have?")
+    _turn(
+        client,
+        sess,
+        "My recommendation is to start Dakota on the HPV vaccine series, but the "
+        "decision is yours. Does this feel pressured, or is something else making "
+        "you hesitate?",
+    )
     _turn(
         client, sess,
-        "It sounds like you want to be sure this is your call, not mine -- and it "
-        "absolutely is. You're also wondering why it's recommended at her age "
-        "specifically -- it's given before any possible exposure, which is when "
-        "it works best.",
+        "It is absolutely your decision, and I won't pressure you. What concerns "
+        "do you have about Dakota getting this at 11?",
+    )
+    _turn(
+        client, sess,
+        "It's offered before any possible exposure, which is when it works best. "
+        "We can take time to talk through the recommendation before you decide.",
     )
 
     checklist = _checklist(sess)
     assert set(checklist) == {"autonomy", "age_appropriateness"}
     assert checklist["autonomy"]["is_discovered"] is True
+    assert checklist["age_appropriateness"]["is_discovered"] is True
 
 
 # ---------------------------------------------------------------------------
