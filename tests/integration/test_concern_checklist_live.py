@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 import app.main as m
 from app.config import settings
 from app.constants import KEY_AIMS_STATE
+from app.security.internal_api import internal_api_headers
 from app.services.aims_endgame_service import AimsEndgameService
 from app.services.classifier_service import ClassifierService
 
@@ -43,7 +44,7 @@ def setup_env(monkeypatch):
 
 
 def _client() -> TestClient:
-    return TestClient(m.app)
+    return TestClient(m.app, headers=internal_api_headers())
 
 
 def _start(client: TestClient, session_id: str, persona_id: str) -> dict:
