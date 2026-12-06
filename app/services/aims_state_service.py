@@ -747,7 +747,7 @@ class AimsStateService:
             # clinician had no way to know about. The caller used to mask this by
             # additionally requiring not is_undiscovered_concerns, which silenced
             # the check for whole sessions instead of filtering the right entries.
-            if not concern.get("is_discovered"):
+            if concern.get("is_discovered", True) is False:
                 continue
             evidence = cls._evidence_set(concern)
             if evidence and evidence.issubset(mirrored_evidence):

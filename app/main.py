@@ -16,7 +16,6 @@ from .routes.summary import create_summary_router
 from .routes.system import create_system_router
 from .runtime import create_memory_store, get_logging_config
 from .services.model_preflight import run_model_preflight
-from .constants import APP_TITLE, APP_VERSION
 
 logging.basicConfig(**get_logging_config(settings))
 logger = logging.getLogger("app")

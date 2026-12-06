@@ -676,46 +676,6 @@ def test_accepted_literature_closes_without_structured_fields_when_heuristic_fal
     assert result is not None, "Clear literature+follow-up consent should close even with heuristic fallback off"
 
 
-def test_accepted_literature_closes_without_structured_fields_when_heuristic_fallback_disabled():
-    """Regression test: AIMS_HEURISTIC_FALLBACK_ENABLED defaults to false and isn't set
-    in staging/prod, so heuristic_fallback_enabled=False is the real deployed condition,
-    not just a test default. When the detector's is_endgame=True/accepted_literature call
-    doesn't happen to include the accepted_materials/accepted_followup structured fields,
-    the lightweight text-cue check (no LLM call, no dependency on the heuristic-fallback
-    feature) must still be able to confirm closure - it must not have been gated behind
-    that unrelated flag such that a session with clear, repeated literature+follow-up
-    consent could never close in the actual deployed environment."""
-    mock_svc = _MockClassifierService(
-        {
-            "is_endgame": True,
-            "resolution_type": "accepted_literature",
-            "summary": "Person is taking a handout home and returning next week.",
-            "reason": "",
-        }
-    )
-    store = {
-        "s9c": {
-            "history": [
-                {
-                    "role": "user",
-                    "content": "Here's a handout, and let's set up a follow-up appointment for next week.",
-                },
-                {
-                    "role": "assistant",
-                    "content": (
-                        "Yes, some written information would be helpful for me to review at home, "
-                        "and a follow-up appointment in a few weeks sounds good."
-                    ),
-                },
-            ],
-            "aims_state": _literature_ready_state(),
-        }
-    }
-    service = _make_endgame_service(mock_svc, heuristic_fallback_enabled=False)
-    result = _run(service.check(store["s9c"], {}, None, "s9c"))
-    assert result is not None, "Clear literature+follow-up consent should close even with heuristic fallback off"
-
-
 def test_accepted_literature_requires_literature_and_followup_evidence():
     """LLM accepted_literature still needs both closure pieces in the transcript."""
     mock_svc = _MockClassifierService(
@@ -1775,49 +1735,6 @@ def test_endgame_personalizes_generic_summary_subject_when_persona_known():
     assert result is not None
     assert result["lines"][0] == (
         "**Outcome:** Sarah agreed to take home an information sheet and return for follow-up."
-    )
-
-
-def test_endgame_personalizes_generic_summary_subject_when_persona_known():
-    mock_svc = _MockClassifierService(
-        {
-            "is_endgame": True,
-            "resolution_type": "accepted_literature",
-            "summary": "The person agreed to take home an information sheet and return for follow-up.",
-            "accepted_materials": True,
-            "accepted_followup": True,
-            "remaining_active_concern": False,
-            "reason": "",
-        }
-    )
-    store = {
-        "s15_structured_lit_named": {
-            "history": [
-                {
-                    "role": "user",
-                    "content": "I can send you home with an information sheet and book a follow-up.",
-                },
-                {
-                    "role": "assistant",
-                    "content": "Yes, I can take the sheet home and come back for follow-up.",
-                },
-            ],
-            "aims_state": _literature_ready_state(),
-        }
-    }
-    service = _make_endgame_service(mock_svc)
-    result = _run(
-        service.check(
-            store["s15_structured_lit_named"],
-            {},
-            {"personaName": "Sarah"},
-            "s15_structured_lit_named",
-        )
-    )
-
-    assert result is not None
-    assert result["lines"][0] == (
-        "Outcome: Sarah agreed to take home an information sheet and return for follow-up."
     )
 
 

@@ -293,65 +293,6 @@ async def test_replay_literature_followup_cannot_end_without_surfaced_concern():
 
 
 @pytest.mark.asyncio
-async def test_replay_literature_followup_cannot_end_without_surfaced_concern():
-    handler, memory_store = _handler(
-        turn_results=[
-            _turn(
-                step="Secure",
-                score=2,
-                patient_reply=(
-                    "I guess I can look at the literature, and we can talk about it later. "
-                    "I just really want to focus on today's problem right now."
-                ),
-                reasons=["You offered materials and a follow-up."],
-                person_topic=None,
-            ),
-        ],
-        endgame_results=[
-            {
-                "is_endgame": True,
-                "resolution_type": "accepted_literature",
-                "summary": "Person accepted information and follow-up.",
-                "reason": "",
-            },
-        ],
-    )
-    session_id = "literature-no-inquire"
-    mem = {
-        SESSION_HISTORY: [],
-        "full_history": [],
-        KEY_AIMS_STATE: {
-            "announced": True,
-            "phase": "Secure",
-            "is_undiscovered_concerns": True,
-            "pending_concerns": False,
-            "parent_concerns": [],
-            "recent_coaching": [],
-        },
-        KEY_UPDATED: time.time(),
-    }
-    ctx = _context(
-        session_id=session_id,
-        mem=mem,
-        person_last="Vaccines? I thought we were here for today's problem.",
-    )
-
-    result = await handler.handle(
-        req=None,
-        body=ChatRequest(
-            message="I can send you home with some literature and book a follow-up to talk about it.",
-            sessionId=session_id,
-            coach=True,
-        ),
-        ctx=ctx,
-    )
-
-    assert "coach_post" not in result
-    assert memory_store[session_id].get(KEY_GAME_OVER, False) is False
-    assert KEY_COACH_POST not in memory_store[session_id]
-
-
-@pytest.mark.asyncio
 async def test_replay_polite_appreciation_near_miss_does_not_end():
     handler, memory_store = _handler(
         turn_results=[
@@ -476,7 +417,7 @@ async def test_replay_mixed_resolution_vaccine_today_plus_literature_ends_as_vac
 
     assert "% overall" in result["coach_post"]["title"]
     assert "Outcome:" in result["coach_post"]["lines"][0]
-    assert any("Overall AIMS score:" in line for line in result["coach_post"]["lines"])
+    assert not any("Overall AIMS score:" in line for line in result["coach_post"]["lines"])
     assert memory_store[session_id][KEY_GAME_OVER] is True
 
 

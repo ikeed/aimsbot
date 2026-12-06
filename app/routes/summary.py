@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Request
 from app.constants import ENDPOINT_SUMMARY
 from app.security.internal_api import require_internal_api
 from app.services.summary_service import build_summary
-from app.constants import ENDPOINT_SUMMARY
 
 
 def create_summary_router(
