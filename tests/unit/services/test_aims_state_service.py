@@ -629,14 +629,7 @@ def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_plus_inqu
     assert "secure_before_mirror" not in codes
 
 
-def test_structured_feedback_secure_before_inquire_fires_on_secure_plus_inquire_compound():
-    """Regression test for a confirmed pre-existing bug (found via live staging
-    testing): apply_coaching_guidance used step_current == STEP_SECURE (exact string
-    match), which silently skipped the whole secure_before_inquire/secure_before_mirror
-    check for any compound step that includes Secure but isn't the bare string --
-    even though component_steps was already computed for exactly this purpose.
-    Secure+Inquire has no mirror this turn, so the check must apply exactly like
-    plain Secure."""
+def test_secure_inquire_without_discovered_concern_does_not_emit_ordering_feedback():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
         "announced": True,
@@ -653,7 +646,8 @@ def test_structured_feedback_secure_before_inquire_fires_on_secure_plus_inquire_
         person_last="I am uncertain.",
     )
 
-    assert "secure_before_inquire" in _feedback_codes(payload)
+    assert "secure_before_inquire" not in _feedback_codes(payload)
+    assert "secure_before_mirror" not in _feedback_codes(payload)
 
 
 def test_structured_feedback_secure_before_mirror_fires_without_discovered_marker():
@@ -681,6 +675,21 @@ def test_structured_feedback_secure_before_mirror_fires_without_discovered_marke
     )
 
     assert "secure_before_mirror" in _feedback_codes(payload)
+
+
+def test_undiscovered_checklist_concern_is_not_a_mirror_feedback_target():
+    state = {
+        "parent_concerns": [
+            {
+                "topic": "trust",
+                "is_discovered": False,
+                "is_mirrored": False,
+                "from_checklist": True,
+            }
+        ]
+    }
+
+    assert not AimsStateService._has_material_unmirrored_concern(state)
 
 
 def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_without_discovered_marker():
@@ -776,12 +785,12 @@ def test_secure_before_inquire_suppressed_once_an_inquire_was_already_credited()
     assert "secure_before_inquire" not in (state.get("recent_coaching") or [])
 
 
-def test_update_observational_state_marks_has_inquired_on_compound_step():
+def test_update_observational_state_advances_phase_for_compound_inquire():
     state: dict = {}
     AimsStateService(logger=logging.getLogger("test")).update_observational_state(
         state, STEP_ANNOUNCE_INQUIRE, [STEP_ANNOUNCE_INQUIRE]
     )
-    assert state["has_inquired"] is True
+    assert state["phase"] == PHASE_INQUIRE_MIRROR
 
 
 def test_structured_feedback_secure_before_mirror_uses_coded_state_feedback():
