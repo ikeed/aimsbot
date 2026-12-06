@@ -1,6 +1,5 @@
 import logging
 import os
-import logging
 from pathlib import Path
 
 from chainlit.auth import decode_jwt, get_token_from_cookies

@@ -656,7 +656,7 @@ def test_structured_feedback_secure_before_inquire_fires_on_secure_plus_inquire_
     assert "secure_before_inquire" in _feedback_codes(payload)
 
 
-def test_structured_feedback_secure_before_mirror_fires_on_secure_plus_inquire_compound():
+def test_structured_feedback_secure_before_mirror_fires_without_discovered_marker():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
         "announced": True,
@@ -683,7 +683,7 @@ def test_structured_feedback_secure_before_mirror_fires_on_secure_plus_inquire_c
     assert "secure_before_mirror" in _feedback_codes(payload)
 
 
-def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_compound():
+def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_without_discovered_marker():
     """Mirror+Secure (and Mirror+Secure+Inquire) deliberately do NOT get the
     secure_before_inquire/secure_before_mirror check -- a mirror happened this same
     turn, so flagging "secure before mirror" in the same breath as praising a mirror
@@ -717,7 +717,7 @@ def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_compound(
     assert "secure_before_mirror" not in codes
 
 
-def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_plus_inquire_compound():
+def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_plus_inquire_without_discovered_marker():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
         "announced": True,
@@ -784,123 +784,6 @@ def test_update_observational_state_marks_has_inquired_on_compound_step():
     assert state["has_inquired"] is True
 
 
-def test_structured_feedback_secure_before_inquire_fires_on_secure_plus_inquire_compound():
-    """Regression test for a confirmed pre-existing bug (found via live staging
-    testing): apply_coaching_guidance used step_current == STEP_SECURE (exact string
-    match), which silently skipped the whole secure_before_inquire/secure_before_mirror
-    check for any compound step that includes Secure but isn't the bare string --
-    even though component_steps was already computed for exactly this purpose.
-    Secure+Inquire has no mirror this turn, so the check must apply exactly like
-    plain Secure."""
-    state = {
-        "phase": PHASE_INQUIRE_MIRROR,
-        "announced": True,
-        "is_undiscovered_concerns": True,
-        "parent_concerns": [],
-    }
-    payload = _structured_payload(STEP_SECURE_INQUIRE)
-
-    _service().apply_coaching_guidance(
-        payload,
-        STEP_SECURE_INQUIRE,
-        state,
-        clinician_message="Here is some reassuring information. What else is on your mind?",
-        person_last="I am uncertain.",
-    )
-
-    assert "secure_before_inquire" in _feedback_codes(payload)
-
-
-def test_structured_feedback_secure_before_mirror_fires_on_secure_plus_inquire_compound():
-    state = {
-        "phase": PHASE_INQUIRE_MIRROR,
-        "announced": True,
-        "is_undiscovered_concerns": False,
-        "parent_concerns": [
-            {
-                "topic": "trust",
-                "desc": "wants evidence addressed",
-                "is_mirrored": False,
-                "is_secured": False,
-            }
-        ],
-    }
-    payload = _structured_payload(STEP_SECURE_INQUIRE)
-
-    _service().apply_coaching_guidance(
-        payload,
-        STEP_SECURE_INQUIRE,
-        state,
-        clinician_message="More evidence here. What else is on your mind?",
-        person_last="I need to trust the evidence.",
-    )
-
-    assert "secure_before_mirror" in _feedback_codes(payload)
-
-
-def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_compound():
-    """Mirror+Secure (and Mirror+Secure+Inquire) deliberately do NOT get the
-    secure_before_inquire/secure_before_mirror check -- a mirror happened this same
-    turn, so flagging "secure before mirror" in the same breath as praising a mirror
-    the clinician just did would read as contradictory feedback, even when it's
-    technically about a different, still-unmirrored concern."""
-    state = {
-        "phase": PHASE_INQUIRE_MIRROR,
-        "announced": True,
-        "is_undiscovered_concerns": True,
-        "parent_concerns": [
-            {
-                "topic": "trust",
-                "desc": "wants evidence addressed",
-                "is_mirrored": False,
-                "is_secured": False,
-            }
-        ],
-    }
-    payload = _structured_payload(STEP_MIRROR_SECURE)
-
-    _service().apply_coaching_guidance(
-        payload,
-        STEP_MIRROR_SECURE,
-        state,
-        clinician_message="It sounds like you're worried about the evidence -- here are the facts.",
-        person_last="I need to trust the evidence.",
-    )
-
-    codes = _feedback_codes(payload)
-    assert "secure_before_inquire" not in codes
-    assert "secure_before_mirror" not in codes
-
-
-def test_structured_feedback_skips_secure_checks_on_mirror_plus_secure_plus_inquire_compound():
-    state = {
-        "phase": PHASE_INQUIRE_MIRROR,
-        "announced": True,
-        "is_undiscovered_concerns": True,
-        "parent_concerns": [
-            {
-                "topic": "trust",
-                "desc": "wants evidence addressed",
-                "is_mirrored": False,
-                "is_secured": False,
-            }
-        ],
-    }
-    payload = _structured_payload(STEP_MIRROR_SECURE_INQUIRE)
-
-    _service().apply_coaching_guidance(
-        payload,
-        STEP_MIRROR_SECURE_INQUIRE,
-        state,
-        clinician_message="It sounds like you're worried about the evidence -- here are the facts. What else is on your mind?",
-        person_last="I need to trust the evidence.",
-    )
-
-    codes = _feedback_codes(payload)
-    assert "secure_before_inquire" not in codes
-    assert "secure_before_mirror" not in codes
-
-
 def test_structured_feedback_secure_before_mirror_uses_coded_state_feedback():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
@@ -938,7 +821,7 @@ def test_structured_feedback_secure_before_mirror_uses_coded_state_feedback():
     assert state["secure_before_mirror_last_topic_hint"] == " about trust in the source or the information"
 
 
-def test_structured_feedback_secure_before_mirror_suppresses_secure_praise():
+def test_structured_feedback_secure_before_mirror_suppresses_secure_praise_without_discovered_marker():
     """Reproduces a real staging card: the classifier's own praise for this
     turn's Secure content ("That worked well! You provided tailored risk
     facts...") was rendered right next to the Important "you moved into
@@ -972,7 +855,7 @@ def test_structured_feedback_secure_before_mirror_suppresses_secure_praise():
     assert "model_praise" not in codes
 
 
-def test_structured_feedback_secure_before_mirror_keeps_praise_for_other_steps():
+def test_structured_feedback_secure_before_mirror_keeps_praise_without_discovered_marker():
     """Only Secure-step praise is suppressed -- praise for a different step
     (e.g. an Inquire question asked earlier in the same turn) is unrelated to
     the "secured before mirroring" correction and must survive."""
@@ -1123,7 +1006,7 @@ def test_structured_feedback_secure_before_mirror_still_fires_for_discovered_che
     assert "secure_before_mirror" in _feedback_codes(payload)
 
 
-def test_model_generated_mirror_skip_feedback_is_replaced_not_duplicated():
+def test_model_generated_mirror_skip_feedback_is_replaced_without_discovered_marker():
     """The classifier can still slip in its own free-form mirror-skip commentary despite
     the system prompt telling it not to (rule 4) - the app must not show both its coded
     message and the model's redundant one side by side."""
@@ -1251,7 +1134,7 @@ def test_secure_before_mirror_total_accumulates_across_turns():
     assert state["secure_before_mirror_total"] == 3
 
 
-def test_structured_feedback_secure_before_mirror_escalates_on_repeat():
+def test_structured_feedback_secure_before_mirror_escalates_on_repeat_without_discovered_marker():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
         "announced": True,
@@ -1288,7 +1171,7 @@ def test_structured_feedback_secure_before_mirror_escalates_on_repeat():
     assert payload["score"] == 2
 
 
-def test_structured_feedback_secure_before_mirror_escalates_to_pattern_level():
+def test_structured_feedback_secure_before_mirror_escalates_to_pattern_level_without_discovered_marker():
     state = {
         "phase": PHASE_INQUIRE_MIRROR,
         "announced": True,
