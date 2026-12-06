@@ -102,6 +102,26 @@ class AimsStateService:
                 person_text=person_last,
             )
 
+            # person_topic is the classifier's primary signal for an active
+            # concern in the patient's reply. Preserve discovery when the model
+            # omits the richer optional person_events field, but never override
+            # an explicit presence/resolution event.
+            if person_last and llm_topic and "concern_presence" not in handled_events:
+                handled_events.update(
+                    apply_concern_events(
+                        state,
+                        [
+                            {
+                                "event_type": "concern_raised",
+                                "topic": llm_topic,
+                                "evidence_spans": [person_last],
+                                "confidence": "high",
+                            }
+                        ],
+                        person_text=person_last,
+                    )
+                )
+
             if (
                 self._heuristic_fallback_enabled
                 and person_last
