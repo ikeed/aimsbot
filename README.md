@@ -19,12 +19,11 @@ defaults to off.
   - **POST /session**, **/session/deregister**, **/report** → session initialization, duplicate-tab cleanup, and issue reporting/archive flow.
   - **GET  /healthz** → simple health check.
   - **GET  /config**, **/modelcheck**, **/diagnostics**, **/models** for configuration/diagnostics.
-- Backend code: `app/main.py`, `app/services/chat_orchestrator.py`, and `app/vertex.py`.
+- Backend code: `app/main.py`, `app/services/chat_orchestrator.py`, and `app/gemini_client.py`.
 - AIMS coaching architecture: `docs/aims/README.md`.
 - Run/setup docs: `docs/developer-setup.md` (step‑by‑step).
 - AIMS implementation map: `docs/aims/README.md`.
 - SSO Setup Guide: `docs/sso-setup.md` (step-by-step for Google, Facebook, Apple).
-- Note: `app/static/index.html` is deprecated and no longer served; the backend does not mount a static UI.
 
 ## Running locally
 
@@ -38,7 +37,7 @@ For a new checkout, run the bootstrap script:
 
 It creates `.venv`, installs `requirements.txt` and `requirements-dev.txt`, creates `.env` from `.env.example` if needed, creates `.chainlit/`, and enables local session persistence with `MEMORY_PERSIST_PATH=.chainlit/session_memory.json`.
 
-Manual setup, is also fine:
+Manual setup is also fine:
 
 1. Install dependencies (Python 3.13):
    ```bash
@@ -56,7 +55,6 @@ Manual setup, is also fine:
    export VERTEX_LOCATION=global
    export MODEL_ID=gemini-3.6-flash
    export AIMS_CLASSIFIER_MODEL_ID=gemini-3.6-flash
-   export AIMS_CLASSIFIER_THINKING_LEVEL=minimal
    ```
 
 ### PyCharm
@@ -94,7 +92,6 @@ export OAUTH_APPLE_CLIENT_SECRET=your-client-secret
 ```
 
 #### Other Providers
-Support is also included for OKTA, Auth0, Cognito, GitLab, Descope, and Keycloak. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`.
 GitHub, Microsoft (Azure AD), Okta, Auth0, and Keycloak are also supported as first-class providers. Set `OAUTH_<PROVIDER>_CLIENT_ID` and `OAUTH_<PROVIDER>_CLIENT_SECRET`; any other provider exposing the standard variables is picked up generically.
 
 ### Running the App with a Custom Login Page
@@ -132,22 +129,6 @@ A lightweight Chainlit chat interface forwards messages to the POST /chat endpoi
   ```
 - Details (session persistence, timeouts, model/transport options, auto‑continue): see docs/chainlit-ui.md
 
-## CLI conversation (no UI)
-If you just want to verify the service and have a quick conversation without a browser, use the helper script:
-
-```bash
-# In one terminal, start the backend (or use the PyCharm Compound run config):
-./scripts/dev_run.sh
-# In another terminal, run a chat loop against POST /chat:
-python scripts/converse_cli.py --session-id localtest --coach
-```
-
-Environment overrides:
-- BACKEND_URL (default http://localhost:8080/chat)
-- SESSION_ID or FIXED_SESSION_ID (to persist memory)
-
-This script prints the model, latency, reply text, and includes coaching/session sections if the server returns them.
-
 ## Cloud Run health checks
 During deploys Cloud Run may show two different but valid URLs. Probe paths
 depend on deployment shape: API-only uses `/healthz`, while the unified app
@@ -172,7 +153,5 @@ The backend supports session-keyed memory with optional persona/scene, using in-
 - Environment separation: docs/environments.md
 - Release and rollback: docs/release-and-rollback.md
 - Memory and persona: docs/memory-and-persona.md
-- MCP empowerment/readiness: docs/mcp-empowerment.md
-- Standing orders (minimize manual work via efficient tool use): docs/standing-orders.md
 - AIMS protocol summary (Source of Truth): docs/aims/AIMS_Approach_Summary.md
 - AIMS protocol mapping (reference): docs/aims/aims_mapping.json (source paper: fpubh-11-1120326.pdf)

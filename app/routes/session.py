@@ -8,11 +8,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
 
 from app.constants import ENDPOINT_DEREGISTER, ENDPOINT_SESSION
-from app.security.internal_api import require_internal_api
 from app.services.session_initializer import (
     deregister_session_connection,
     initialize_session,
 )
+from app.security.internal_api import require_internal_api
 
 
 class SessionInitRequest(BaseModel):
